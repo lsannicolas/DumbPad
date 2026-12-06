@@ -183,19 +183,25 @@ header {
   .notepad-controls-wrapper { gap: var(--sp-1); }
   .editor-container, .preview-container { max-height: none; }
 }
-/* A phone: two lines, the title and app buttons on top, the note's tools under them. */
+/* A phone: two lines. The note picker and the app buttons on top (the title is the tab's name, so it goes), the note's
+   tools under them; five 44 px tools and the picker do not fit on one 390 px line. */
 @media (max-width: 700px) {
   .container { padding: var(--sp-2); padding-top: max(var(--sp-2), env(safe-area-inset-top)); }
-  header { top: var(--sp-2); flex-wrap: wrap; padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3); gap: var(--sp-1); }
+  header { top: var(--sp-2); flex-wrap: wrap; padding: var(--sp-1); gap: var(--sp-1); }
+  #header-title { display: none; }
+  .notepad-controls { display: contents; }
+  .select-wrapper { order: 0; flex: 1 1 0; width: auto; min-width: 0; justify-content: flex-start; margin: 0; }
+  #notepad-selector { flex: 1 1 auto; width: 0; min-width: 0; max-width: none; }
   .header-right { order: 1; gap: 0; }
-  .notepad-controls { order: 2; flex: 1 1 100%; }
-  #header-title { margin: 0; }
-  .notepad-controls { flex-direction: row; row-gap: 0; }
-  .select-wrapper { width: auto; flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
-  #notepad-selector { min-width: 0; flex: 1 1 auto; max-width: none; }
-  .notepad-controls-wrapper { padding-left: var(--sp-1); }
+  .notepad-controls-wrapper { order: 2; flex: 1 1 100%; justify-content: space-between; gap: 0; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--sep); }
   .editor-preview-wrapper { height: calc(100dvh - 8.5rem); }
   .editor-container, .preview-container { border-radius: var(--r-lg); max-height: none; }
   #editor, #preview-pane { padding: var(--sp-4); }
   #editor { padding: var(--sp-4); font-size: 16px; }
 }
+
+/* Split view: the handle is the gap, and the two panes may shrink to make room for it. */
+.editor-preview-wrapper.split-view { gap: 0; }
+.editor-preview-wrapper.split-view .editor-container,
+.editor-preview-wrapper.split-view .preview-container { flex-shrink: 1; }
+#search-results mark { background: color-mix(in srgb, var(--accent) 34%, transparent); }
