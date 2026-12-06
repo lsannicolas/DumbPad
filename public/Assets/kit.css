@@ -272,15 +272,15 @@ header {
 .ask-action:hover { background: var(--lens); }
 .ask-action:active { scale: .95; }
 
-/* The bar covers the foot of the note, so the note scrolls clear of it and toasts sit above it. */
-body.has-ask #editor, body.has-ask #preview-pane { padding-bottom: 96px; }
+/* Scroll past the end: room under the last line, so it can be scrolled up to the middle of the screen or higher
+   (and clear of the Ask bar). Toasts sit above the bar. */
+#editor, #preview-pane { padding-bottom: max(96px, calc(var(--vvh, 100dvh) * .6)) !important; }
 body.has-ask .toast-container { bottom: 88px; }
 
 @media (pointer: coarse) {
   .ask-action { min-height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
   /* On a phone the bar steps aside while the keyboard is up for the note, so the line being typed gets the room. */
   .keyboard-up body:has(#editor:focus) .ask { display: none; }
-  .keyboard-up body.has-ask:has(#editor:focus) #editor { padding-bottom: var(--sp-4); }
   .ask-send { width: var(--ctl); height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
 }
 @media (max-width: 700px) {
