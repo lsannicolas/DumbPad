@@ -51,6 +51,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const settingsEnableRemoteConnectionMessages = document.getElementById('settings-remote-connection-messages');
 
     let saveTimeout;
+    let saveRetryDelay = 0;
     let lastSaveTime = Date.now();
     const SAVE_INTERVAL = 2000;
     let currentNotepadId = 'default';
@@ -863,12 +864,23 @@ document.addEventListener('DOMContentLoaded', async () => {
             
             lastSaveTime = Date.now();
             setSaveState(editor.value === content ? 'saved' : 'pending');
+            saveRetryDelay = 0;
         } catch (err) {
             console.error('Error saving notes:', err);
             setSaveState('error');
             if (!wasError) toaster.show('Not saved: check your connection', 'error', false, 4000);
+            // Try again by itself (2 s, doubling to 30 s) so a note typed on a bad connection still lands.
+            saveRetryDelay = Math.min((saveRetryDelay || 1000) * 2, 30000);
+            clearTimeout(saveTimeout);
+            saveTimeout = setTimeout(retryFailedSave, saveRetryDelay);
         }
     };
+
+    function retryFailedSave() {
+        if (saveStatus.dataset.state !== 'error') return;
+        clearTimeout(saveTimeout);
+        saveNotes(editor.value);
+    }
 
     // Check if we should do a periodic save
     function checkPeriodicSave(content) {
@@ -1160,6 +1172,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             downloadNotepad('md');
             hideModal(downloadModal);
         });
+
+        // The phone is back on a network or back on screen: retry a failed save and reconnect live sync now.
+        const backOnline = () => {
+            if (document.visibilityState === 'hidden') return;
+            saveRetryDelay = 0;
+            retryFailedSave();
+            collaborationManager.reconnectNow();
+        };
+        window.addEventListener('online', backOnline);
+        document.addEventListener('visibilitychange', backOnline);
 
         saveStatus.addEventListener('click', () => {
             clearTimeout(saveTimeout);
