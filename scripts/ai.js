@@ -1,0 +1,96 @@
+// Ask: the AI that writes into a note. The server calls the Anthropic API with the official SDK (ANTHROPIC_API_KEY;
+// AI_MODEL, default claude-opus-5-5); the browser never sees the key. The model says whether its text adds to the
+// note or replaces it; the page applies it at once and offers Undo.
+const Anthropic = require('@anthropic-ai/sdk');
+
+// timeoutMs stays under Cloudflare's 100 seconds per answer.
+const LIMITS = { prompt: 4000, note: 20000, turn: 8000, turns: 12, maxTokens: 16000, timeoutMs: 90000 };
+
+const SYSTEM = [
+    'You write notes for Scratch, a personal notepad. Your answer goes straight into the open note.',
+    'Start with one line, MODE: add or MODE: replace, then the note text. Use add to put new text at the end of the',
+    'note (a new list, notes on a topic, a draft). Use replace only when asked to change the note as a whole (tidy,',
+    'reorganise, shorten, turn into a checklist, translate), and then write the complete new note.',
+    'Write in Markdown: short headings, lists and plain sentences. No preamble ("Sure", "Here is"), no closing offer,',
+    'and no code fence around the whole answer.',
+    "The person's current note follows their request. Use it when they refer to it (\"tidy this\", \"add to my list\").",
+    'Do not repeat the whole note back unless they ask you to rewrite it.',
+    'You cannot browse the web. Places, prices and opening hours come from what you know and may be out of date, so',
+    'when a note lists businesses, end it with one short line in italics saying to check hours before going.',
+    'Make it as long as the request needs and no longer.',
+].join(' ');
+
+// Ask is on when an API key is set. Returns the client and model, or null.
+function aiConfig(env = process.env) {
+    const apiKey = (env.ANTHROPIC_API_KEY || '').trim();
+    if (!apiKey) return null;
+    const client = new Anthropic({ apiKey, timeout: LIMITS.timeoutMs, maxRetries: 1 });
+    return { client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
+}
+
+// Checks the browser's request and builds { system, messages }. Throws an Error with .status 400 on bad input.
+function buildMessages(body) {
+    const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+    if (!body || typeof body !== 'object') throw bad('Expected a JSON body');
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) throw bad('Ask for something first');
+    if (prompt.length > LIMITS.prompt) throw bad(`Keep the request under ${LIMITS.prompt} characters`);
+    const note = typeof body.note === 'string' ? body.note.slice(0, LIMITS.note) : '';
+    const name = typeof body.notepadName === 'string' ? body.notepadName.slice(0, 200) : 'Untitled';
+
+    const history = Array.isArray(body.history) ? body.history : [];
+    const turns = history
+        .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim())
+        .slice(-LIMITS.turns)
+        .map((t) => ({ role: t.role, content: t.content.slice(0, LIMITS.turn) }));
+
+    const context = note.trim()
+        ? `\n\n---\nCurrent note "${name}":\n${note}`
+        : `\n\n---\nThe current note "${name}" is empty.`;
+    // The Messages API wants the conversation to start with the person and alternate; drop a leading answer.
+    while (turns.length && turns[0].role !== 'user') turns.shift();
+    return { system: SYSTEM, messages: [...turns, { role: 'user', content: prompt + context }] };
+}
+
+// Strips one code fence wrapped around the whole reply, which models add despite being asked not to.
+function cleanReply(text) {
+    const t = String(text || '').trim();
+    const m = t.match(/^```(?:markdown|md)?\n([\s\S]*?)\n```$/);
+    return m ? m[1].trim() : t;
+}
+
+// Splits the model's first line, MODE: add|replace, from the text. Anything else is an add.
+function parseReply(raw) {
+    const t = String(raw || '').trim();
+    const m = t.match(/^MODE:\s*(add|replace)\s*(?:\n|$)/i);
+    return { mode: m ? m[1].toLowerCase() : 'add', text: cleanReply(m ? t.slice(m[0].length) : t) };
+}
+
+// One Messages API call. Refusal fallbacks are on ("default" picks the fallback model by refusal category); a
+// refusal from the whole chain, or an answer cut off at max_tokens, is an error rather than half a note.
+async function askModel(config, { system, messages }) {
+    let response;
+    try {
+        response = await config.client.beta.messages.create({
+            model: config.model,
+            max_tokens: LIMITS.maxTokens,
+            output_config: { effort: 'medium' },
+            betas: ['server-side-fallback-2026-07-01'],
+            fallbacks: 'default',
+            system,
+            messages,
+        });
+    } catch (err) {
+        if (err instanceof Anthropic.APIConnectionTimeoutError) throw Object.assign(new Error('The model took too long'), { name: 'TimeoutError' });
+        if (err instanceof Anthropic.APIError) throw Object.assign(new Error(`Anthropic API answered ${err.status}: ${err.message}`), { status: 502 });
+        throw err;
+    }
+    if (response.stop_reason === 'refusal') throw Object.assign(new Error('The model declined this request'), { status: 422 });
+    if (response.stop_reason === 'max_tokens') throw Object.assign(new Error('The answer was too long'), { status: 502 });
+    const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    const reply = parseReply(text);
+    if (!reply.text) throw Object.assign(new Error('Model gave an empty answer'), { status: 502 });
+    return reply;
+}
+
+module.exports = { LIMITS, SYSTEM, aiConfig, buildMessages, cleanReply, parseReply, askModel };

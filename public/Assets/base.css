@@ -1,0 +1,314 @@
+/* Home UI base. The source is ui/base.css; every app serves a byte-for-byte copy (ui/sync.sh writes them,
+   tests/test_ui_base.py fails when one drifts). The rules it carries out are in DESIGN.md.
+   An app loads this file first, then its own stylesheet, where it may set --accent, --accent-2, --disp and,
+   for an app with its own palette, --bg --fg --panel --border. Everything below follows from those. */
+
+:root {
+  color-scheme: dark light;
+  --bg: #0a0d13; --fg: #e8eef5; --panel: #13161c; --border: #3b3e44; --accent: #ff6f7d; --accent-ink: #0b0b0b;
+  --accent-2: #e8a43c; /* the partner colour: only ever in the background glow */
+  --ok: #4cc38a; --warn: #e0b050; --danger: #f07a78; --info: #5ea3f2; --ink: rgb(0 0 0 / .35); --hi: #ffffff;
+  --card: color-mix(in srgb, var(--fg) 5%, var(--bg));   --card-2: color-mix(in srgb, var(--fg) 9%, var(--bg));
+  --muted: color-mix(in srgb, var(--fg) 85%, var(--bg)); --faint: color-mix(in srgb, var(--fg) 72%, var(--bg));
+  --line: color-mix(in srgb, var(--border) 55%, var(--bg)); --soft: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --hover: color-mix(in srgb, var(--fg) 14%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
+
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "Fira Code", Consolas, Menlo, monospace;
+  /* Headings, buttons and tabs: the rounded system face on Apple devices, the plain one elsewhere. */
+  --disp: ui-rounded, "SF Pro Rounded", var(--sans);
+  --fs-title: 30px; --lh-title: 1.15; --fs-lead: 15px; --fs-body: 14px; --fs-meta: 13px; --fs-label: 12px; --fs-input: 16px; --fs-tab: 10px; /* the tab bar's names only, as iOS sets them */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-7: 32px; --sp-8: 48px;
+  --ctl: 36px; --ctl-band: 0px; /* on a touch screen a control is drawn this far short of its target, above and below (thin controls, below) */
+
+  /* Corners step down with nesting: a screen or sheet, a bar or card, a control, a tag. --round is for filter
+     chips, circles and thin tracks only. */
+  --r-xl: 26px; --r-lg: 18px; --r: 12px; --r-xs: 6px; --round: 999px;
+
+  --shadow-1: 0 1px 2px var(--ink); --shadow-2: 0 8px 24px var(--ink); --shadow-3: 0 24px 64px var(--ink);
+  /* Motion. Things arrive in --t-enter and leave quicker, in --t-exit; an indicator glides in --t-glide on the soft overshoot; a page pushed
+     over another takes --t-push. */
+  --t-enter: 260ms; --t-exit: 160ms; --t-glide: 320ms; --t-push: 340ms; --dur-1: 120ms; --dur-press: 180ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-glide: cubic-bezier(.3, 1.25, .5, 1);
+  /* The springy ease: press and release of small controls, and a card lifting. Nothing else. */
+  --ease-press: cubic-bezier(.34, 1.56, .64, 1);
+
+  /* Glass (owner, 2026-11-19: the tab bar's look is the default glass). One neutral system grey over any app, never the app's own panel
+     colour: the app shows through it and in the accent. No drawn outline: a rim of light along the top edge and a soft wide shadow.
+     Clear for bars that hold only controls and names; dense for anything that holds a sentence or sits over moving text. Cards are solid
+     (--card). The current thing in a group sits in the lens (--lens) with its words in the accent; a quiet control is --lens-soft. */
+  --glass-ink: rgb(40 40 44); --glass-a: 58%; --glass-dense-a: 80%;
+  --glass: color-mix(in srgb, var(--glass-ink) var(--glass-a), transparent);
+  --glass-dense: color-mix(in srgb, var(--glass-ink) var(--glass-dense-a), transparent);
+  --glass-sheen: linear-gradient(transparent, transparent);
+  --glass-line: transparent;
+  --glass-filter: blur(12px) saturate(1.8);
+  --edge: inset 0 1px 0 color-mix(in srgb, var(--hi) 26%, transparent);
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / .30), inset 0 0 0 1px rgb(255 255 255 / .08);
+  --glass-shadow: var(--glass-rim), 0 8px 28px rgb(0 0 0 / .26), 0 1px 3px rgb(0 0 0 / .12);
+  --lens: rgb(255 255 255 / .16); --lens-soft: rgb(255 255 255 / .12); /* a step brighter since 2026-11-25: at .13 and .07 the current thing and a quiet control were hard to find on the glass */
+
+  /* Light. The glow stops where secondary text still holds 7:1 at its brightest point. One lit control per view. */
+  --aura-cap: 30%; --aura-cap-b: 20%;
+  --lit: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, var(--hi)), var(--accent));
+  --lit-shadow: 0 10px 22px -10px color-mix(in srgb, var(--accent) 60%, transparent);
+  /* The tab bar's glass is the system's neutral grey over any app, so it does not follow --panel. */
+  --tb-glass: var(--glass); --tb-solid: var(--glass-ink); --tb-lens: var(--lens); --tb-rim-top: rgb(255 255 255 / .42); --tb-rim: rgb(255 255 255 / .08); --tb-fg: #f5f5f7;
+  --tb-shadow: 0 8px 28px rgb(0 0 0 / .26), 0 1px 3px rgb(0 0 0 / .12);
+}
+/* An app with one dark look (Digest, the fleet map) puts data-ui-dark on <html>: without it a phone in light mode gave a dark app light glass
+   bars and a dark lens. :where() keeps this block the weight of a plain :root, so an app's own palette still outranks it. */
+@media (prefers-color-scheme: light) {
+  :root:where(:not([data-ui-dark])) {
+    --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: #c92a45; --accent-ink: #ffffff;
+    --accent-2: #b06a12; --ok: #1d7a4f; --warn: #8a6100; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
+    --aura-cap: 20%; --aura-cap-b: 13%;
+    --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
+    --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
+    --tb-rim-top: rgb(255 255 255 / 1); --tb-rim: rgb(0 0 0 / .07); --tb-fg: #1c1c1e;
+  }
+}
+@media (pointer: coarse) { :root { --ctl: 44px; --ctl-band: 5px; } }
+
+/* The ground glow: one fixed layer of two soft lights that drift. Put <div class="ui-aura" aria-hidden="true"></div>
+   first in <body>, give <html> the ground colour and leave <body> without a background, or the body covers it.
+   Only the two lights move, by transform, so the page is never repainted. */
+.ui-aura { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ui-aura::before, .ui-aura::after { content: ""; position: absolute; width: 130vmax; height: 90vmax; border-radius: 50%; }
+.ui-aura::before {
+  left: -45vmax; top: -45vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) var(--aura-cap), transparent), transparent);
+  animation: ui-drift-a 24s ease-in-out infinite alternate;
+}
+.ui-aura::after {
+  right: -45vmax; bottom: -45vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent-2) var(--aura-cap-b), transparent), transparent);
+  animation: ui-drift-b 30s ease-in-out infinite alternate;
+}
+@keyframes ui-drift-a { to { transform: translate3d(38vmax, 14vmax, 0); } }
+@keyframes ui-drift-b { to { transform: translate3d(-34vmax, -12vmax, 0); } }
+
+/* Glass and lit surfaces, for markup that can take a class. A stylesheet may use the tokens directly instead. */
+.ui-glass, .ui-glass-dense {
+  border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+}
+.ui-glass { background: var(--glass-sheen), var(--glass); }
+.ui-glass-dense { background: var(--glass-dense); }
+/* The current thing in a group (a chip, a segment, a row): the lens, its words in the accent, no outline. */
+.ui-lens { border-color: transparent; background: var(--lens); color: var(--accent); box-shadow: none; }
+.ui-lit { background: var(--lit); color: var(--accent-ink); box-shadow: var(--lit-shadow); }
+
+/* The native look (DESIGN.md, Native look; owner, 2026-11-27, after five variants were tried on the iPhone Duo and combined). Content is solid and
+   glass stays on what floats: a page or pane is .ui-solid, a list is a .ui-group of .ui-row, a choice is a .ui-seg. Apple's rule: no glass in the
+   content layer, and none on glass. Colour is for meaning: coral marks what needs you, so dots and chips are --faint unless they say something. */
+:root { --r-group: 20px; --group: color-mix(in srgb, var(--fg) 6%, var(--panel)); --sep: color-mix(in srgb, var(--fg) 8%, transparent); }
+.ui-solid { background: var(--panel); border-radius: var(--r-xl); box-shadow: inset 0 0 0 1px var(--line); }
+.ui-group { margin: 0; padding: 0; list-style: none; overflow: hidden; border-radius: var(--r-group); background: var(--group); }
+.ui-group > .ui-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl); padding: var(--sp-3) var(--sp-4); }
+.ui-group > .ui-row + .ui-row { border-top: 1px solid var(--sep); }
+
+/* Thin controls (DESIGN.md, Shape; owner, 2026-11-25: "I like the thinner pill"). On a touch screen a control keeps its --ctl target (44 px)
+   and is drawn --ctl-band (5 px) short of it above and below: 34 px, with fully round ends, a capsule. With a mouse nothing changes: the
+   band is 0 and the control keeps its own corner. The band is a clear border that the fill stops at, so it is for a control whose border
+   says nothing (a filled button, a chip); an outlined control keeps its border and its height. .ui-thin is a control with words, .ui-disc
+   one glyph alone (a 34 px circle in a 44 px square). An app whose own rule sets the control's border or corner writes these
+   declarations on its own selector instead, as Catalog, Digest and the fleet map do. The clip and the band's colour are !important on
+   purpose: a state's own `background:` (hover, pressed, the lit one) resets the clip, and the pressed chip was drawn at the full 44 px
+   again; a kind's own `border-color:` paints the band, and Digest's lit Play had an amber bar above and below it. A thin control that
+   needs an outline draws it as an inset box-shadow, which stays inside the band. */
+@media (pointer: coarse) {
+  .ui-thin, .ui-disc { min-height: var(--ctl); border: 0 solid; border-color: transparent !important; border-block-width: var(--ctl-band); border-radius: var(--round); background-clip: padding-box !important; }
+  .ui-disc { min-width: var(--ctl); padding: 0; border-width: var(--ctl-band); }
+}
+
+/* The switch (DESIGN.md, Controls): a track with a knob that slides. Two lit halves read as "half lit" (owner, 2026-11-25). Markup, either:
+     <button class="ui-switch" role="switch" aria-checked="false" aria-label="Name"></button>     the app flips aria-checked
+     <input class="ui-switch" type="checkbox" aria-label="Name">                                    it flips itself
+   The track is 50 x 30 px; on a touch screen it stands in a target --ctl high. Only the knob moves, by translate. */
+.ui-switch { position: relative; flex: none; box-sizing: border-box; width: 50px; height: 30px; min-height: 0; margin: 0; padding: 0; border: 0 solid transparent; border-radius: var(--round);
+  -webkit-appearance: none; appearance: none; background: var(--lens-soft) padding-box; box-shadow: inset 0 0 0 1px var(--line); color: inherit; cursor: pointer; }
+.ui-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--hi); box-shadow: var(--shadow-1);
+  transition: translate var(--t-enter) var(--ease-out), scale var(--dur-press) var(--ease-press); }
+.ui-switch:is([aria-checked="true"], :checked) { background-color: var(--accent); box-shadow: none; }
+.ui-switch:is([aria-checked="true"], :checked)::after { translate: 20px 0; }
+.ui-switch:active::after { scale: .92; }   /* it gives under the finger */
+.ui-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ui-switch:disabled { opacity: .55; cursor: default; }
+@media (pointer: coarse) { .ui-switch { height: var(--ctl); border-block-width: calc((var(--ctl) - 30px) / 2); } }
+
+/* A segmented control (DESIGN.md, Controls): one capsule of --lens-soft, the chosen segment in the lens with its words in the accent. Markup:
+     <div class="ui-seg" role="group" aria-label="View"> <button aria-pressed="true">List</button> <button aria-pressed="false">Month</button> </div>
+   (aria-selected and aria-checked mark the chosen one as well). On a touch screen the capsule and the lens are drawn thin while each segment
+   keeps its --ctl target. An app that wants the lens to glide between segments positions one shape itself (No jump cuts, below). */
+.ui-seg { position: relative; isolation: isolate; display: inline-flex; align-items: stretch; margin: 0; padding: 0; border: 0; border-radius: var(--round); background: none; }
+.ui-seg::before { content: ""; position: absolute; inset: var(--ctl-band) 0; z-index: -1; border-radius: inherit; background: var(--lens-soft); box-shadow: var(--glass-rim); }
+.ui-seg > * { position: relative; flex: 1 0 auto; min-height: var(--ctl); margin: 0; padding: 0 var(--sp-4); border: 0; border-radius: var(--round); background: none; box-shadow: none;
+  color: var(--muted); font: 550 var(--fs-meta)/1 var(--disp); white-space: nowrap; cursor: pointer; }
+.ui-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) { color: var(--accent); }
+.ui-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"])::before { content: ""; position: absolute; inset: calc(var(--ctl-band) + 3px) 3px; z-index: -1;
+  border-radius: inherit; background: var(--lens); }
+.ui-seg > :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A row that scrolls sideways fades at the edge that has more that way (DESIGN.md, Controls): a chip cut mid-word read as a fault. The app's
+   script sets data-more while there is more to the right and data-less while there is more to the left, on scroll and on resize. */
+.ui-scroll-x { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.ui-scroll-x[data-more] { -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent); mask-image: linear-gradient(to right, black calc(100% - 36px), transparent); }
+.ui-scroll-x[data-less] { -webkit-mask-image: linear-gradient(to left, black calc(100% - 36px), transparent); mask-image: linear-gradient(to left, black calc(100% - 36px), transparent); }
+.ui-scroll-x[data-more][data-less] { -webkit-mask-image: linear-gradient(to right, transparent, black 36px, black calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to right, transparent, black 36px, black calc(100% - 36px), transparent); }
+
+/* One field (DESIGN.md, Controls): a box that holds a text box and its buttons is the field's edge, so the text box inside has no edge of its
+   own; a bordered box in a bordered box read as two fields. Typing lights the box's edge. Its corner is a card's, so inside a 26 px pane with
+   8 px to spare it sits round in the pane's corner. */
+.ui-field { display: flex; align-items: flex-end; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
+.ui-field > :is(input, textarea) { flex: 1; min-width: 0; min-height: var(--ctl); margin: 0; padding: var(--sp-2); border: 0; outline: 0; background: none; color: inherit;
+  font: 400 var(--fs-input)/1.45 var(--sans); resize: none; }
+.ui-field:focus-within { border-color: color-mix(in srgb, var(--fg) 45%, var(--line)); }
+
+/* A conversation (DESIGN.md, Conversation): a reply reads at the full width under who is speaking, a small round mark and a name; your own
+   message is the one filled shape, at the right, in a mix of the accent that keeps its words at 7:1 or more on the house palette. */
+.ui-speaker { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--muted); font: 600 var(--fs-meta)/1.3 var(--disp); }
+.ui-speaker-mark { flex: none; display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+  font: 700 var(--fs-label)/1 var(--sans); }
+.ui-bubble { align-self: flex-end; max-width: 86%; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg); background: color-mix(in srgb, var(--accent) 26%, var(--panel)); overflow-wrap: break-word; }
+
+/* The tab bar (DESIGN.md, Screens): below desktop width an app's places are one glass capsule, as iOS draws a tab bar. Markup:
+     <nav class="ui-tabbar"> <button class="ui-tab" aria-selected="true"> <svg/> <span class="ui-tab-l">Name</span> <span class="ui-tab-n">3</span> </button> ... </nav>
+   The current tab carries aria-selected="true" or aria-current="page"; .ui-tab-n is an optional count. The glass is the system's neutral
+   grey over any app; the app shows only in the current tab's accent. The tabs are icons alone. The app's script sets two things on the bar:
+     data-bar   (none)  along the foot at the right, every tab;
+                "min"   the page is scrolling down: the current tab alone, in the bottom right corner;
+                "up"    "min" was tapped: the tabs stand upward from that corner in their own order, the current one in the lens.
+     data-hold  while a finger rests on the bar (about a quarter second in): the bar grows a little and each tab shows its name under its
+                icon, as iOS does; it goes when the finger lifts.
+   A pick, or a tap elsewhere, returns "up" to "min"; scrolling up clears it. Nothing jumps between states: a tab's size is drawn out over
+   --t-enter, and a closed tab is zero-sized and out of the tab order, never display: none. Where the Duo gives the system a column on the
+   right the bar stands upright inside that column, on the centre line of the clock and the status icons above it, never beside the column,
+   and takes the same states. From 1100 px these rules stop and the app draws its own rail.
+   --tabbar-foot, --tabbar-h and --tabbar-w let an app stand something on the bar's line or beside it. The 10 px names are the one text under 12 px. */
+:root { --tabbar-foot: max(calc(env(safe-area-inset-bottom, 0px) - 8px), 12px); --tabbar-h: 54px; --tabbar-w: 66px; --tabbar-side: max(16px, env(safe-area-inset-right, 0px));
+  --tabbar-keep-l: 12px; --tabbar-keep-r: calc(var(--tabbar-side) + var(--tabbar-w) + 8px); }
+@media (max-width: 1099px) {
+  .ui-tabbar { position: fixed; z-index: 20; left: auto; right: var(--tabbar-side); bottom: var(--tabbar-foot); display: flex; flex-direction: row; gap: 0;
+    margin: 0; padding: 4px; border: 0; border-radius: var(--round); overflow: visible; background: var(--tb-glass); color: var(--tb-fg);
+    -webkit-backdrop-filter: blur(12px) saturate(1.8); backdrop-filter: blur(12px) saturate(1.8);
+    box-shadow: var(--tb-shadow); transform-origin: 100% 100%; transition: scale var(--t-enter) var(--ease-glide); }
+  /* the rim: a hairline of light, brightest at the top left and again at the far edge */
+  .ui-tabbar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(150deg, var(--tb-rim-top), var(--tb-rim) 32%, var(--tb-rim) 68%, color-mix(in srgb, var(--tb-rim-top) 70%, transparent));
+    -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0); -webkit-mask-composite: xor; mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0); }
+  .ui-tab { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; width: 58px; height: 46px; min-width: 0; min-height: 0;
+    margin: 0; padding: 0; border: 0; border-radius: var(--round); background: none; box-shadow: none; color: inherit; cursor: pointer;
+    font: 500 var(--fs-tab)/1 -apple-system, system-ui, sans-serif; letter-spacing: 0; text-transform: none; white-space: nowrap; -webkit-touch-callout: none; user-select: none;
+    transition: width var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), background var(--t-enter) var(--ease-out), visibility 0s; }
+  .ui-tab svg { display: block; flex: none; width: 24px; height: 24px; }
+  .ui-tab:is([aria-selected="true"], [aria-current="page"]) { background: var(--tb-lens); color: var(--accent); }
+  .ui-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ui-tab-l { height: 0; margin: 0; overflow: hidden; opacity: 0; color: inherit; transition: height var(--t-enter) var(--ease-out), margin var(--t-enter) var(--ease-out), opacity var(--t-enter) var(--ease-out); }
+  .ui-tab-n { position: absolute; top: 1px; right: 3px; min-width: 16px; height: 16px; margin: 0; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--accent-ink);
+    font: 700 var(--fs-tab)/16px -apple-system, system-ui, sans-serif; text-align: center; }
+  .ui-tab-n:empty { display: none; }
+  /* never on the shrunk bar: a hold must not prop a closed tab open or name the one tab that is left */
+  .ui-tabbar[data-hold]:not([data-bar="min"]) { scale: 1.06; }
+  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 58px; }
+  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab-l { height: 10px; margin-top: 3px; opacity: 1; }
+  /* Only a closing tab is clipped: clipping every tab cut the corner off its count (owner's screenshot, 2026-11-19). */
+  .ui-tabbar[data-bar="min"] .ui-tab:not([aria-selected="true"], [aria-current="page"]) { width: 0; height: 0; overflow: hidden; opacity: 0; visibility: hidden; pointer-events: none;
+    transition: width var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), visibility 0s var(--t-enter); }
+  .ui-tabbar[data-bar="min"] .ui-tab { background: none; }
+  .ui-tabbar[data-bar="up"] { flex-direction: column; }
+  .ui-tabbar[data-bar="up"] .ui-tab { height: 50px; }
+  .ui-tabbar[data-bar="up"][data-hold] .ui-tab { height: 62px; }
+}
+/* Where the bar stands upright (measured on the iPhone Duo with Nexus's Screen check, 2026-11-20; the table is in DESIGN.md, Screens):
+   the folded screen (461 x 678, an 84 px system column on the right), and any short screen on its side. Turned on its side the folded
+   screen is 678 x 461 and its column is on the right one way round and on the LEFT the other, so the side is read from the insets, not
+   assumed. env() cannot be tested in a media query, so each choice is arithmetic: an inset of 70 px or more times 9999 swamps a min() or
+   max(), and a smaller one drops out. The unfolded screen on its side has a column turned one way (951 x 669, measured 2026-12-01) and a top band the other (951 x 587).
+   The bar is placed from the screen's edge, so no ancestor may be transformed, filtered or a container. */
+@media (min-width: 440px) and (max-width: 500px) and (max-height: 720px), (orientation: landscape) and (max-height: 700px) and (max-width: 1099px) {
+  :root {
+    --col-r: env(safe-area-inset-right, 0px); --col-l: env(safe-area-inset-left, 0px);
+    /* in a column (70 px or more), its centre; beside a smaller inset (an iPhone on its side, 62 px by the island), 8 px clear of it */
+    --tabbar-side: max(7px, calc((var(--col-r) - 66px) / 2), min(calc(var(--col-r) + 8px), calc((69px - var(--col-r)) * 9999)));
+    /* what something on the bar's line keeps clear on each side: the bar, wherever it stands, and the system's column */
+    --tabbar-keep-r: max(12px, min(calc(var(--tabbar-side) + var(--tabbar-w) + 8px), calc((69px - var(--col-l)) * 9999)));
+    --tabbar-keep-l: max(12px, min(calc(var(--col-l) + 8px), calc((var(--col-l) - 69px) * 9999)));
+  }
+  /* in the right column, or at the right edge; in the left column when that is where the system's is */
+  .ui-tabbar { right: min(calc(100vw - 66px - (var(--col-l) - 66px) / 2), max(var(--tabbar-side), calc((var(--col-l) - 69px) * 9999))); flex-direction: column; transform-origin: 50% 100%; }
+  .ui-tabbar .ui-tab { height: 50px; }   /* one width in every state, so it stays on the column's centre */
+  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 62px; }
+  .ui-tabbar[data-bar="min"] .ui-tab:not([aria-selected="true"], [aria-current="page"]) { height: 0; }
+}
+/* The folded screen on its side with the column on the right: the Dynamic Island lies across the column's foot (from about 130 px above
+   the bottom edge when it is tall) and the clock is at its top (to about 95 px), so the bar stands between them, lifted clear of the
+   island, with shorter tabs so five fit. With the column on the left the island is at the top and the bar keeps the foot. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ui-tabbar { bottom: max(var(--tabbar-foot), min(calc(env(safe-area-inset-bottom, 0px) + 110px), calc((var(--col-r) - 69px) * 9999))); }
+  .ui-tabbar .ui-tab { height: 42px; }
+  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 50px; }
+}
+
+/* No jump cuts (DESIGN.md, Motion). Three pieces an app takes by class.
+
+   1. A view that changes: put .ui-view on the region and make the change inside document.startViewTransition (an app's own move() helper,
+      which calls the change straight where the browser has no view transitions). The old view fades out; the new one fades in, growing
+      from 92%: fade through. Everything outside the region changes at once, as before.
+   2. Something that appears over the page and is shown and hidden with the hidden attribute: .ui-pop grows out of its corner (a menu, a
+      dialog; set transform-origin to the corner it belongs to), .ui-rise comes up from the edge it rests on (a toast, a sheet), .ui-fade only
+      fades (the veil behind a sheet). They leave
+      the same way, quicker. They use the scale and translate properties, so a transform the element already has is left alone.
+   3. One indicator that moves between choices glides in --t-glide on --ease-glide; an app positions it itself. */
+.ui-view { view-transition-name: ui-view; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(ui-view) { animation-duration: var(--t-enter); animation-timing-function: var(--ease-out); }
+::view-transition-old(ui-view), ::view-transition-new(ui-view) { height: 100%; object-fit: none; object-position: top center; }
+::view-transition-old(ui-view) { animation: ui-leave var(--t-exit) var(--ease-out) both; }
+::view-transition-new(ui-view) { animation: ui-through var(--t-enter) var(--ease-out) both; }
+@keyframes ui-leave { to { opacity: 0; } }
+@keyframes ui-through { from { opacity: 0; transform: scale(.92); } }
+@keyframes ui-fade { from { opacity: 0; } }
+
+.ui-pop, .ui-rise {
+  transition: opacity var(--t-enter) var(--ease-out), scale var(--t-enter) var(--ease-glide), translate var(--t-enter) var(--ease-glide),
+    display var(--t-enter) allow-discrete;
+}
+.ui-pop[hidden], .ui-rise[hidden] { opacity: 0; transition-duration: var(--t-exit); transition-timing-function: var(--ease-out); }
+.ui-fade { transition: opacity var(--t-enter) var(--ease-out), display var(--t-enter) allow-discrete; }
+.ui-fade[hidden] { opacity: 0; transition-duration: var(--t-exit); }
+.ui-pop[hidden] { scale: .92; }
+.ui-rise[hidden] { translate: 0 14px; }
+@starting-style {
+  .ui-pop:not([hidden]), .ui-rise:not([hidden]), .ui-fade:not([hidden]) { opacity: 0; }
+  .ui-pop:not([hidden]) { scale: .92; }
+  .ui-rise:not([hidden]) { translate: 0 14px; }
+}
+/* The same arrivals for an element a framework adds to the page instead of un-hiding: they play once as it is added. .ui-through-in is
+   for content that replaces other content in place. Keeping such an element for --t-exit so it can leave is the app's to do. */
+.ui-pop-in { animation: ui-pop-in var(--t-enter) var(--ease-glide) both; }
+.ui-rise-in { animation: ui-rise-in var(--t-enter) var(--ease-glide) both; }
+.ui-through-in { animation: ui-through var(--t-enter) var(--ease-out) both; }
+@keyframes ui-pop-in { from { opacity: 0; scale: .92; } }
+@keyframes ui-rise-in { from { opacity: 0; translate: 0 14px; } }
+
+/* Calm: what Lively falls back to. Reduce Transparency, or a browser without blur, makes glass the solid panel.
+   Reduce Motion stops the glow and takes the spring out of presses. */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass-a: 100%; --glass-dense-a: 100%; --glass-filter: none; --glass-sheen: linear-gradient(transparent, transparent); }
+  .ui-tabbar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass-a: 100%; --glass-dense-a: 100%; --glass-sheen: linear-gradient(transparent, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Every move becomes a short fade: nothing grows, slides or glides. */
+  :root { --ease-press: var(--ease-out); --ease-glide: var(--ease-out); --t-enter: 120ms; --t-exit: 120ms; --t-glide: .01ms; --t-push: 120ms; }
+  .ui-aura::before, .ui-aura::after { animation: none; }
+  ::view-transition-new(ui-view) { animation-name: ui-fade; }
+  .ui-pop, .ui-rise { scale: none !important; translate: none !important; }
+  .ui-pop-in, .ui-rise-in, .ui-through-in { animation-name: ui-fade; }
+  .ui-switch::after { transition: none; }
+}

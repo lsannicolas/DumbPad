@@ -7,6 +7,7 @@ import StorageManager from './managers/storage.js';
 import SettingsManager from './managers/settings.js'
 import ConfirmationManager from './managers/confirmation.js';
 import { PreviewManager } from './managers/preview.js';
+import { AskManager } from './managers/ask.js';
 import { marked } from '/js/marked/marked.esm.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -46,7 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const settingsCancel = document.getElementById('settings-cancel');
     const settingsSave = document.getElementById('settings-save');
     const settingsReset = document.getElementById('settings-reset');
-    const settingsInputAutoSaveStatusInterval = document.getElementById('autosave-status-interval-input');
+    const saveStatus = document.getElementById('save-status');
     const settingsEnableRemoteConnectionMessages = document.getElementById('settings-remote-connection-messages');
 
     let saveTimeout;
@@ -108,6 +109,69 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     collaborationManager.DEBUG = DEBUG;
     collaborationManager.setupWebSocket(); // Initialize WebSocket connection immediately
+
+    // Ask (managers/ask.js). Its text goes in through the editor's own input path, so collaborators, undo and
+    // autosave see it like typing.
+    const askManager = new AskManager({
+        fetchWithPin,
+        editor,
+        getNote: () => ({
+            id: currentNotepadId,
+            content: editor.value,
+            name: currentNotepads.find((n) => n.id === currentNotepadId)?.name || 'Untitled',
+        }),
+        addToNote: (text) => appendToEditor(text),
+        setNote: (text) => replaceEditor(text),
+    });
+
+    function appendToEditor(text) {
+        const current = editor.value;
+        const gap = !current.trim() ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+        const insert = gap + text.replace(/\s+$/, '') + '\n';
+        editor.focus();
+        editor.setSelectionRange(current.length, current.length);
+        // execCommand keeps the browser's own undo; the fallback sends the same input event by hand.
+        if (!document.execCommand('insertText', false, insert)) {
+            editor.setRangeText(insert, current.length, current.length, 'end');
+            editor.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: insert }));
+        }
+        editor.scrollTop = editor.scrollHeight;
+    }
+
+    // Replaces the whole note as a delete and an insert, so collaborators and undo see both.
+    function replaceEditor(text) {
+        editor.focus();
+        editor.select();
+        if (editor.value && !document.execCommand('delete')) {
+            editor.value = '';
+            editor.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward' }));
+        }
+        if (text && !document.execCommand('insertText', false, text)) {
+            editor.setRangeText(text, 0, 0, 'end');
+            editor.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text }));
+        }
+        editor.setSelectionRange(0, 0);
+        editor.scrollTop = 0;
+    }
+
+    // Keep the app inside the part of the screen the phone's keyboard leaves visible, so the line being typed
+    // stays above the keyboard instead of under it (iOS does not resize the page for the keyboard).
+    const viewport = window.visualViewport;
+    if (viewport) {
+        let fullWidth = 0, fullHeight = 0;
+        const fitViewport = () => {
+            document.documentElement.style.setProperty('--vvh', `${viewport.height}px`);
+            document.documentElement.style.setProperty('--vvt', `${viewport.offsetTop}px`);
+            // A visible area much shorter than the tallest seen at this width means the on-screen keyboard is up
+            // (iOS shrinks only the visual viewport; Android with resizes-content shrinks the window too).
+            if (viewport.width !== fullWidth) { fullWidth = viewport.width; fullHeight = 0; }
+            fullHeight = Math.max(fullHeight, viewport.height);
+            document.documentElement.classList.toggle('keyboard-up', viewport.height < fullHeight * 0.8);
+        };
+        viewport.addEventListener('resize', fitViewport);
+        viewport.addEventListener('scroll', fitViewport);
+        fitViewport();
+    }
     
     // Set collaboration manager reference in preview manager
     previewManager.collaborationManager = collaborationManager;
@@ -248,6 +312,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const data = await response.json();
             previousEditorValue = data.content;
             editor.value = data.content;
+            setSaveState('saved');
             
             if (previewManager.getPreviewMode()) {
                 // Update preview if in preview mode
@@ -762,8 +827,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     };
 
-    // Save notes with debounce
-    async function saveNotes(content, isAutoSave, showStatus = true) {
+    // Save state is the cloud icon beside the note picker, never a toast: saved, pending (edits waiting for the
+    // debounce), saving, or error (red; a click retries). A failed save still gets one toast, since it can lose work.
+    function setSaveState(state) {
+        const labels = {
+            saved: `Saved ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
+            pending: 'Unsaved changes',
+            saving: 'Saving…',
+            error: 'Not saved. Click to try again',
+        };
+        saveStatus.dataset.state = state;
+        saveStatus.setAttribute('aria-label', labels[state]);
+        saveStatus.setAttribute('data-tooltip', labels[state]);
+    }
+
+    async function saveNotes(content) {
+        const wasError = saveStatus.dataset.state === 'error';
+        setSaveState('saving');
         try {
             await fetchWithPin(`/api/notes/${currentNotepadId}`, {
                 method: 'POST',
@@ -771,7 +851,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({ content }),
-            });
+            }).then((res) => { if (!res.ok) throw new Error(`Save answered ${res.status}`); return res; });
             
             if (collaborationManager.ws && collaborationManager.ws.readyState === WebSocket.OPEN && !collaborationManager.isReceivingUpdate) {
                 collaborationManager.ws.send(JSON.stringify({
@@ -782,17 +862,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             
             lastSaveTime = Date.now();
-
-            if (showStatus) {
-                if (isAutoSave) {
-                    appSettings = settingsManager.getSettings();
-                    toaster.show('Saved', 'success', false, appSettings.saveStatusMessageInterval); // Bypassed if interval is 0 or null
-                }
-                else toaster.show('Saved');
-            }
+            setSaveState(editor.value === content ? 'saved' : 'pending');
         } catch (err) {
             console.error('Error saving notes:', err);
-            toaster.show('Error saving', 'error', false, 3000);
+            setSaveState('error');
+            if (!wasError) toaster.show('Not saved: check your connection', 'error', false, 4000);
         }
     };
 
@@ -806,6 +880,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Debounced save
     function debouncedSave(content) {
+        setSaveState('pending');
         clearTimeout(saveTimeout);
         saveTimeout = setTimeout(async () => {
             await saveNotes(content, true);
@@ -1086,13 +1161,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             hideModal(downloadModal);
         });
 
+        saveStatus.addEventListener('click', () => {
+            clearTimeout(saveTimeout);
+            saveNotes(editor.value);
+        });
+        window.addEventListener('beforeunload', (e) => {
+            if (saveStatus.dataset.state !== 'saved') e.preventDefault();
+        });
+
         printNotepadBtn.addEventListener('click', () => {
             printNotepad();
         });
 
         settingsButton.addEventListener('click', () => {
             settingsManager.loadSettings();
-            showModal(settingsModal, settingsInputAutoSaveStatusInterval);
+            showModal(settingsModal, settingsEnableRemoteConnectionMessages);
         });
         settingsCancel.addEventListener('click', () => {
             hideModal(settingsModal);
@@ -1104,12 +1187,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         settingsSave.addEventListener('click', () => {
             settingsManager.saveSettings();
             hideModal(settingsModal, 'Settings Saved');
-        });
-        settingsInputAutoSaveStatusInterval.addEventListener('keyup', (e) => {
-            if (e.key === 'Enter') {
-                settingsManager.saveSettings();
-                hideModal(settingsModal, 'Settings Saved');
-            }
         });
         settingsEnableRemoteConnectionMessages.addEventListener('keyup', (e) => {
             if (e.key === 'Enter') {
@@ -1191,6 +1268,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     case 'k': {
                         e.preventDefault();
                         searchManager.openModal();
+                        break;
+                    }
+                    case 'j': {
+                        if (!askManager.enabled) break;
+                        e.preventDefault();
+                        askManager.focus();
                         break;
                     }
                     default:
@@ -1439,6 +1522,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 document.getElementById('page-title').textContent = config.siteTitle;
                 document.getElementById('header-title').textContent = config.siteTitle;
+                if (config.ai) askManager.enable();
                 
                 return previewManager.initializeMarkdown(currentTheme, editor.value);
             })

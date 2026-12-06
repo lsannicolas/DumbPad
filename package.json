@@ -6,9 +6,11 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "generate-icons": "node scripts/generate-png.js"
+    "generate-icons": "node scripts/generate-png.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@highlightjs/cdn-assets": "^11.11.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

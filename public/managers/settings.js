@@ -3,7 +3,6 @@ export default class SettingsManager {
     this.storageManager = storageManager;
     this.SETTINGS_KEY = 'dumbpad_settings';
     this.applySettings = applySettings
-    this.settingsInputAutoSaveStatusInterval = document.getElementById('autosave-status-interval-input');
     this.settingsEnableRemoteConnectionMessages = document.getElementById('settings-remote-connection-messages');
     this.settingsDefaultPreviewEditor = document.getElementById('settings-default-preview-editor');
     this.settingsDefaultPreviewSplit = document.getElementById('settings-default-preview-split');
@@ -13,7 +12,6 @@ export default class SettingsManager {
   
   defaultSettings() {
     return { // Add additional default settings in here:
-      saveStatusMessageInterval: 500,
       enableRemoteConnectionMessages: false,
       defaultMarkdownPreviewMode: 'off', // 'off', 'split', or 'preview-only'
       disablePrintExpand: false,
@@ -54,9 +52,6 @@ export default class SettingsManager {
       if (reset || !currentSettings) currentSettings = this.saveSettings(true);
   
       // initialize/update values and inputs in app.js below:
-      appSettings.saveStatusMessageInterval = currentSettings.saveStatusMessageInterval;
-      this.settingsInputAutoSaveStatusInterval.value = currentSettings.saveStatusMessageInterval;
-
       appSettings.enableRemoteConnectionMessages = currentSettings.enableRemoteConnectionMessages;
       this.settingsEnableRemoteConnectionMessages.checked = currentSettings.enableRemoteConnectionMessages;
 
@@ -88,10 +83,6 @@ export default class SettingsManager {
     const appSettings = this.defaultSettings();
 
     // Get and set values from inputs to appSettings
-    let newInterval = parseInt(this.settingsInputAutoSaveStatusInterval.value.trim());
-    if (isNaN(newInterval) || newInterval <= 0) newInterval = null;
-    appSettings.saveStatusMessageInterval = newInterval;
-
     appSettings.enableRemoteConnectionMessages = this.settingsEnableRemoteConnectionMessages.checked;
 
     // Get the selected radio button value for default preview mode
