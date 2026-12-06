@@ -59,13 +59,14 @@ export class CollaborationManager {
                 console.log('WebSocket connection closed');
             }
             clearTimeout(this.messageQueueTimer);
-            setTimeout(() => this.setupWebSocket(), 5000);
+            this.scheduleReconnect();
         };
         
         this.ws.onopen = () => {
             if (this.DEBUG) {
                 console.log('WebSocket connection established');
             }
+            this.reconnectDelay = 1000;
             this.updateLocalCursor();
 
             // Send any queued messages
@@ -73,10 +74,27 @@ export class CollaborationManager {
         };
         
         this.ws.onerror = (error) => {
-            console.error('WebSocket error:', error);
+            // No toast: on a phone the socket drops all the time and comes back on its own. Live sync is a
+            // nicety; saving goes over HTTP and has its own icon.
+            console.warn('WebSocket error:', error);
             clearTimeout(this.messageQueueTimer);
-            this.toaster.show(`Websocket connection error: ${error}`, 'error');
         };
+    }
+
+    // Reconnect after 1 s, doubling to 30 s while the network stays down.
+    scheduleReconnect() {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectDelay = Math.min((this.reconnectDelay || 1000) * 2, 30000);
+        this.reconnectTimer = setTimeout(() => this.setupWebSocket(), this.reconnectDelay / 2);
+    }
+
+    // Back online or back on screen: connect now instead of waiting out the delay.
+    reconnectNow() {
+        const state = this.ws ? this.ws.readyState : WebSocket.CLOSED;
+        if (state === WebSocket.OPEN || state === WebSocket.CONNECTING) return;
+        clearTimeout(this.reconnectTimer);
+        this.reconnectDelay = 1000;
+        this.setupWebSocket();
     }
 
     // Handle incoming WebSocket messages
