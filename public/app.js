@@ -290,15 +290,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             const selectedNotepadId = handleQueryParameterSelection(data.notepads_list, data['note_history']);
             
             currentNotepadId = selectedNotepadId;
+            // Fill the selector first: selectNotepad picks its option, and the note can take a moment to load.
+            notepadSelector.innerHTML = data.notepads_list
+                .map(pad => `<option value="${pad.id}"${pad.id === currentNotepadId ? ' selected' : ''}>${pad.name}</option>`)
+                .join('');
             if (collaborationManager) {
                 const currentNotepadExists = data.notepads_list.some(np => np.id === currentNotepadId);
                 if (currentNotepadExists) await selectNotepad(currentNotepadId);
                 else currentNotepadId = await selectNextNotepad(false);
             }
-            
-            notepadSelector.innerHTML = data.notepads_list
-                .map(pad => `<option value="${pad.id}"${pad.id === currentNotepadId ? ' selected' : ''}>${pad.name}</option>`)
-                .join('');
         } catch (err) {
             console.error('Error loading notepads:', err);
             return [];
