@@ -1,8 +1,10 @@
-// Ask: the AI that writes into a note. The server calls an OpenAI-compatible chat endpoint (at home, the llmproxy
-// service: AI_BASE_URL=http://llmproxy:4000/v1, model "chat"); the browser never sees the key. The model says whether
-// its text adds to the note or replaces it; the page applies it at once and offers Undo.
+// Ask: the AI that writes into a note. The server calls the Anthropic API with the official SDK (ANTHROPIC_API_KEY;
+// AI_MODEL, default claude-opus-5-5); the browser never sees the key. The model says whether its text adds to the
+// note or replaces it; the page applies it at once and offers Undo.
+const Anthropic = require('@anthropic-ai/sdk');
 
-const LIMITS = { prompt: 4000, note: 20000, turn: 8000, turns: 12, maxTokens: 2000, timeoutMs: 90000 };
+// timeoutMs stays under Cloudflare's 100 seconds per answer.
+const LIMITS = { prompt: 4000, note: 20000, turn: 8000, turns: 12, maxTokens: 16000, timeoutMs: 90000 };
 
 const SYSTEM = [
     'You write notes for Scratch, a personal notepad. Your answer goes straight into the open note.',
@@ -18,14 +20,15 @@ const SYSTEM = [
     'Make it as long as the request needs and no longer.',
 ].join(' ');
 
+// Ask is on when an API key is set. Returns the client and model, or null.
 function aiConfig(env = process.env) {
-    const baseUrl = (env.AI_BASE_URL || '').trim().replace(/\/+$/, '');
-    if (!baseUrl) return null;
-    if (!/^https?:\/\//.test(baseUrl)) throw new Error('AI_BASE_URL must start with http:// or https://');
-    return { baseUrl, apiKey: (env.AI_API_KEY || '').trim(), model: (env.AI_MODEL || 'chat').trim() };
+    const apiKey = (env.ANTHROPIC_API_KEY || '').trim();
+    if (!apiKey) return null;
+    const client = new Anthropic({ apiKey, timeout: LIMITS.timeoutMs, maxRetries: 1 });
+    return { client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
 }
 
-// Checks the browser's request and builds the model's messages. Throws an Error with .status 400 on bad input.
+// Checks the browser's request and builds { system, messages }. Throws an Error with .status 400 on bad input.
 function buildMessages(body) {
     const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
     if (!body || typeof body !== 'object') throw bad('Expected a JSON body');
@@ -44,7 +47,9 @@ function buildMessages(body) {
     const context = note.trim()
         ? `\n\n---\nCurrent note "${name}":\n${note}`
         : `\n\n---\nThe current note "${name}" is empty.`;
-    return [{ role: 'system', content: SYSTEM }, ...turns, { role: 'user', content: prompt + context }];
+    // The Messages API wants the conversation to start with the person and alternate; drop a leading answer.
+    while (turns.length && turns[0].role !== 'user') turns.shift();
+    return { system: SYSTEM, messages: [...turns, { role: 'user', content: prompt + context }] };
 }
 
 // Strips one code fence wrapped around the whole reply, which models add despite being asked not to.
@@ -61,21 +66,29 @@ function parseReply(raw) {
     return { mode: m ? m[1].toLowerCase() : 'add', text: cleanReply(m ? t.slice(m[0].length) : t) };
 }
 
-async function askModel(config, messages, fetchImpl = fetch) {
-    const headers = { 'Content-Type': 'application/json' };
-    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-    const res = await fetchImpl(`${config.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ model: config.model, messages, max_tokens: LIMITS.maxTokens, temperature: 0.4 }),
-        signal: AbortSignal.timeout(LIMITS.timeoutMs),
-    });
-    if (!res.ok) {
-        const detail = (await res.text().catch(() => '')).slice(0, 300);
-        throw Object.assign(new Error(`Model answered ${res.status}: ${detail}`), { status: 502 });
+// One Messages API call. Refusal fallbacks are on ("default" picks the fallback model by refusal category); a
+// refusal from the whole chain, or an answer cut off at max_tokens, is an error rather than half a note.
+async function askModel(config, { system, messages }) {
+    let response;
+    try {
+        response = await config.client.beta.messages.create({
+            model: config.model,
+            max_tokens: LIMITS.maxTokens,
+            output_config: { effort: 'medium' },
+            betas: ['server-side-fallback-2026-07-01'],
+            fallbacks: 'default',
+            system,
+            messages,
+        });
+    } catch (err) {
+        if (err instanceof Anthropic.APIConnectionTimeoutError) throw Object.assign(new Error('The model took too long'), { name: 'TimeoutError' });
+        if (err instanceof Anthropic.APIError) throw Object.assign(new Error(`Anthropic API answered ${err.status}: ${err.message}`), { status: 502 });
+        throw err;
     }
-    const data = await res.json();
-    const reply = parseReply(data?.choices?.[0]?.message?.content);
+    if (response.stop_reason === 'refusal') throw Object.assign(new Error('The model declined this request'), { status: 422 });
+    if (response.stop_reason === 'max_tokens') throw Object.assign(new Error('The answer was too long'), { status: 502 });
+    const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    const reply = parseReply(text);
     if (!reply.text) throw Object.assign(new Error('Model gave an empty answer'), { status: 502 });
     return reply;
 }

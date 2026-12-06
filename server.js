@@ -1105,8 +1105,9 @@ app.post('/api/ai', async (req, res) => {
         res.json(await ai.askModel(AI_CONFIG, messages));
     } catch (err) {
         console.error('Ask failed:', err.message);
-        const timedOut = err.name === 'TimeoutError';
-        res.status(timedOut ? 504 : 502).json({ error: timedOut ? 'The model took too long' : 'The model could not answer' });
+        if (err.name === 'TimeoutError') return res.status(504).json({ error: 'The model took too long' });
+        if (err.status === 422) return res.status(422).json({ error: err.message });
+        res.status(502).json({ error: 'The model could not answer' });
     } finally {
         aiInFlight--;
     }
