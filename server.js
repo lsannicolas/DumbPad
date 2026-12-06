@@ -19,6 +19,7 @@ const {
 const { TRUST_PROXY, TRUSTED_PROXY_IPS } = require('./config');
 const { getClientIp } = require('./utils/ipExtractor');
 const ipaddr = require('ipaddr.js');
+const ai = require('./scripts/ai');
 const HIGHLIGHT_LANGUAGES = process.env.HIGHLIGHT_LANGUAGES
     ? process.env.HIGHLIGHT_LANGUAGES.split(',').map(lang => lang.trim())
     : getHighlightLanguages();
@@ -604,6 +605,7 @@ app.get('/api/config', (req, res) => {
         baseUrl: process.env.BASE_URL,
         version: VERSION,
         highlightLanguages: HIGHLIGHT_LANGUAGES,
+        ai: Boolean(AI_CONFIG),
     });
 });
 
@@ -1085,6 +1087,30 @@ app.delete('/api/notepads/:id', async (req, res) => {
 app.get('/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
 }); 
+
+/* Ask: an AI that writes into the open note (scripts/ai.js). It answers { mode: add|replace, text }; the page applies it. */
+const AI_CONFIG = ai.aiConfig();
+let aiInFlight = 0;
+app.post('/api/ai', async (req, res) => {
+    if (!AI_CONFIG) return res.status(503).json({ error: 'Ask is not set up on this server' });
+    let messages;
+    try {
+        messages = ai.buildMessages(req.body);
+    } catch (err) {
+        return res.status(err.status || 400).json({ error: err.message });
+    }
+    if (aiInFlight >= 2) return res.status(429).json({ error: 'Still answering the last question' });
+    aiInFlight++;
+    try {
+        res.json(await ai.askModel(AI_CONFIG, messages));
+    } catch (err) {
+        console.error('Ask failed:', err.message);
+        const timedOut = err.name === 'TimeoutError';
+        res.status(timedOut ? 504 : 502).json({ error: timedOut ? 'The model took too long' : 'The model could not answer' });
+    } finally {
+        aiInFlight--;
+    }
+});
 
 /* Search API Endpoints */
 // Search

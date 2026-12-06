@@ -33,12 +33,19 @@
 html { background: var(--bg); }
 body { background: none; color: var(--fg); font: 400 var(--fs-body)/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 
-.container { max-width: 1180px; padding: var(--sp-4); gap: var(--sp-3); min-height: 100dvh; }
+.container {
+  /* Pinned to the visible part of the screen (app.js sets --vvh and --vvt from visualViewport), so a phone's
+     keyboard shortens the note instead of covering the line being typed. The page itself never scrolls. */
+  position: fixed; top: var(--vvt, 0px); left: 0; right: 0; height: var(--vvh, 100dvh); margin-inline: auto;
+  max-width: 1180px; padding: var(--sp-4); gap: var(--sp-3); min-height: 0;
+}
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+main { flex: 1; min-height: 0; display: flex; }
 
 /* The bar: one clear-glass capsule set in from the edge, title at the left, the note's tools in the middle,
    the app's own buttons at the right. Clear glass, because it holds only controls and names. */
 header {
-  position: sticky; top: var(--sp-3); z-index: 10; justify-content: space-between; gap: var(--sp-3);
+  position: relative; flex: none; z-index: 10; justify-content: space-between; gap: var(--sp-3);
   margin: 0; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-radius: var(--r-lg);
   background: var(--glass); box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
@@ -81,7 +88,7 @@ header {
 }
 
 /* The page: solid, never glass (content layer). Corners step 26 → 18 inside. */
-.editor-preview-wrapper { height: calc(100dvh - 7.5rem); gap: var(--sp-2); }
+.editor-preview-wrapper { flex: 1; min-width: 0; height: 100%; gap: var(--sp-2); }
 .editor-container, .preview-container {
   height: 100%; border-radius: var(--r-xl); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-2);
 }
@@ -190,11 +197,15 @@ header {
   header { top: var(--sp-2); flex-wrap: wrap; padding: var(--sp-1); gap: var(--sp-1); }
   #header-title { display: none; }
   .notepad-controls { display: contents; }
-  .select-wrapper { order: 0; flex: 1 1 0; width: auto; min-width: 0; justify-content: flex-start; margin: 0; }
-  #notepad-selector { flex: 1 1 auto; width: 0; min-width: 0; max-width: none; }
-  .header-right { order: 1; gap: 0; }
-  .notepad-controls-wrapper { order: 2; flex: 1 1 100%; justify-content: space-between; gap: 0; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--sep); }
-  .editor-preview-wrapper { height: calc(100dvh - 8.5rem); }
+  /* Top line: the picker, the save icon and the app buttons. A hairline (header::after) breaks the line. Second
+     line: New and the note's tools, spread out. */
+  .select-wrapper { display: contents; }
+  #notepad-selector { order: 0; flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
+  #save-status { order: 0; }
+  .header-right { order: 1; margin-left: 0; gap: 0; }
+  header::after { content: ""; order: 2; flex: 1 1 100%; height: 1px; margin: 0 var(--sp-1); background: var(--sep); }
+  #new-notepad { order: 3; }
+  .notepad-controls-wrapper { order: 3; flex: 1 1 0; justify-content: space-between; gap: 0; margin: 0; padding: 0; border: 0; }
   .editor-container, .preview-container { border-radius: var(--r-lg); max-height: none; }
   #editor, #preview-pane { padding: var(--sp-4); }
   #editor { padding: var(--sp-4); font-size: 16px; }
@@ -205,3 +216,73 @@ header {
 .editor-preview-wrapper.split-view .editor-container,
 .editor-preview-wrapper.split-view .preview-container { flex-shrink: 1; }
 #search-results mark { background: color-mix(in srgb, var(--accent) 34%, transparent); }
+
+/* Save state: one small cloud beside the note picker instead of a toast on every pause in typing. */
+.save-status svg { display: none; }
+.save-status[data-state="saved"] .ss-saved,
+.save-status:is([data-state="pending"], [data-state="saving"]) .ss-busy,
+.save-status[data-state="error"] .ss-error { display: block; }
+.save-status[data-state="saved"], .save-status[data-state="pending"] { color: var(--faint); }
+.save-status[data-state="saving"] { color: var(--muted); }
+.save-status[data-state="error"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+
+/* Ask: a floating bar at the foot of the page, dense glass because it floats over the note's text. Answers open
+   in a sheet that rises above it. */
+.ask {
+  position: absolute; z-index: 15; left: 0; right: 0; bottom: var(--sp-4); width: min(720px, calc(100% - 2 * var(--sp-6)));
+  margin-inline: auto; display: flex; flex-direction: column; gap: var(--sp-2); pointer-events: none;
+}
+.ask[hidden] { display: none; }
+.ask > * { pointer-events: auto; }
+.ask-bar {
+  display: flex; align-items: flex-end; gap: var(--sp-2); padding: 6px 6px 6px var(--sp-4); border-radius: var(--r-lg);
+  background: var(--glass-dense); box-shadow: var(--glass-shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+}
+.ask-bar:focus-within { box-shadow: var(--glass-shadow), inset 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent); }
+.ask-mark { flex: none; color: var(--accent); font: 600 16px/var(--ctl) var(--disp); }
+#ask-input {
+  flex: 1; min-width: 0; min-height: var(--ctl); max-height: 144px; margin: 0; padding: 8px 0; border: 0; outline: 0; resize: none;
+  background: none; color: var(--fg); font: 400 var(--fs-input)/1.25 var(--sans);
+}
+#ask-input::placeholder { color: var(--faint); }
+.ask-send {
+  flex: none; display: grid; place-items: center; width: var(--ctl); height: var(--ctl); padding: 0; border: 0; border-radius: 50%;
+  background: var(--lit); color: var(--accent-ink); box-shadow: var(--lit-shadow); cursor: pointer;
+  transition: scale var(--dur-press) var(--ease-press), background-color var(--dur-1) var(--ease-out);
+}
+.ask-send:active { scale: .92; }
+.ask-bar:has(#ask-input:placeholder-shown) .ask-send, .ask-send:disabled { background: var(--lens-soft); color: var(--faint); box-shadow: none; }
+.ask-send:focus-visible, .ask-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* What Ask just did, above the bar: "Added to Weekend list  Undo". A capsule of dense glass, sized to its words. */
+.ask-status {
+  align-self: center; display: flex; align-items: center; gap: var(--sp-3); max-width: 100%; padding: 4px 4px 4px var(--sp-4);
+  border-radius: var(--round); background: var(--glass-dense); box-shadow: var(--glass-shadow); color: var(--fg);
+  -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  font: 550 var(--fs-meta)/1.3 var(--disp); animation: ui-rise-in var(--t-enter) var(--ease-glide) both;
+}
+.ask-status[hidden] { display: none; }
+.ask-status:not(:has(button)) { padding-right: var(--sp-4); min-height: 32px; }
+.ask-status.is-busy { color: var(--muted); }
+.ask-status.is-error { color: var(--danger); }
+.ask-action {
+  min-height: 28px; padding: 0 var(--sp-3); border: 0; border-radius: var(--round); background: var(--lens-soft); color: var(--accent);
+  font: 600 var(--fs-meta)/1 var(--disp); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), scale var(--dur-press) var(--ease-press);
+}
+.ask-action:hover { background: var(--lens); }
+.ask-action:active { scale: .95; }
+
+/* The bar covers the foot of the note, so the note scrolls clear of it and toasts sit above it. */
+body.has-ask #editor, body.has-ask #preview-pane { padding-bottom: 96px; }
+body.has-ask .toast-container { bottom: 88px; }
+
+@media (pointer: coarse) {
+  .ask-action { min-height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
+  /* On a phone the bar steps aside while the keyboard is up for the note, so the line being typed gets the room. */
+  .keyboard-up body:has(#editor:focus) .ask { display: none; }
+  .keyboard-up body.has-ask:has(#editor:focus) #editor { padding-bottom: var(--sp-4); }
+  .ask-send { width: var(--ctl); height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
+}
+@media (max-width: 700px) {
+  .ask { bottom: var(--sp-2); width: calc(100% - 2 * var(--sp-2)); }
+}
