@@ -47,7 +47,21 @@ let notepads_cache = {
     index: null,
 };
 const packageJson = require('./package.json');
-const VERSION = packageJson.version || '1.0.0';
+// The service worker serves the app from its cache until VERSION changes, so VERSION carries a fingerprint of the
+// files it serves: every deploy that changes them reaches phones on their next visit.
+function publicFingerprint(dir = PUBLIC_DIR) {
+    const hash = crypto.createHash('sha256');
+    const walk = (d) => require('fs').readdirSync(d, { withFileTypes: true })
+        .sort((x, y) => x.name.localeCompare(y.name))
+        .forEach((e) => {
+            const f = path.join(d, e.name);
+            if (e.isDirectory()) walk(f);
+            else if (!e.name.endsWith('manifest.json')) hash.update(e.name).update(require('fs').readFileSync(f));
+        });
+    walk(dir);
+    return hash.digest('hex').slice(0, 10);
+}
+const VERSION = `${packageJson.version || '1.0.0'}+${publicFingerprint()}`;
 
 const server = app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
