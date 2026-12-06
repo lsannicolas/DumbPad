@@ -37,7 +37,7 @@ body { background: none; color: var(--fg); font: 400 var(--fs-body)/1.5 var(--sa
   /* Pinned to the visible part of the screen (app.js sets --vvh and --vvt from visualViewport), so a phone's
      keyboard shortens the note instead of covering the line being typed. The page itself never scrolls. */
   position: fixed; top: var(--vvt, 0px); left: 0; right: 0; height: var(--vvh, 100dvh); margin-inline: auto;
-  max-width: 1180px; padding: var(--sp-4); gap: var(--sp-3); min-height: 0;
+  max-width: 1180px; padding: var(--sp-4); --container-pad: var(--sp-4); gap: var(--sp-3); min-height: 0;
 }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 main { flex: 1; min-height: 0; display: flex; }
@@ -183,7 +183,7 @@ header {
 
 /* Below desktop the bar stays one line; styles.css's stacked layout is undone. */
 @media (max-width: 1300px) {
-  .container { max-width: none; padding: var(--sp-3); }
+  .container { max-width: none; padding: var(--sp-3); --container-pad: var(--sp-3); }
   header { flex-direction: row; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); }
   .header-right { position: static; }
   .notepad-controls { width: auto; justify-content: flex-start; }
@@ -193,7 +193,16 @@ header {
 /* A phone: two lines. The note picker and the app buttons on top (the title is the tab's name, so it goes), the note's
    tools under them; five 44 px tools and the picker do not fit on one 390 px line. */
 @media (max-width: 700px) {
-  .container { padding: var(--sp-2); padding-top: max(var(--sp-2), env(safe-area-inset-top)); }
+  .container { padding: var(--sp-2); --container-pad: var(--sp-2); padding-top: max(var(--sp-2), env(safe-area-inset-top)); }
+}
+/* viewport-fit=cover lets the page draw edge to edge (a foldable's cover screen, a notch in landscape); the parts the
+   phone still keeps for its own icons are its safe-area insets, so only those pad the note. */
+.container {
+  padding-left: max(var(--container-pad, var(--sp-2)), env(safe-area-inset-left));
+  padding-right: max(var(--container-pad, var(--sp-2)), env(safe-area-inset-right));
+  padding-bottom: max(var(--container-pad, var(--sp-2)), env(safe-area-inset-bottom));
+}
+@media (max-width: 700px) {
   header { top: var(--sp-2); flex-wrap: wrap; padding: var(--sp-1); gap: var(--sp-1); }
   #header-title { display: none; }
   .notepad-controls { display: contents; }
