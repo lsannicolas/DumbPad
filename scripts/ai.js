@@ -129,7 +129,8 @@ async function askGemini(config, { system, messages }) {
 }
 
 // One answer for the page. A replace overwrites the whole note, so it is an error when the model was shown only the
-// start of the note: the rest would be lost.
+// start of the note: the rest would be lost. The page posts at most LIMITS.note characters and refuses a long rewrite
+// itself, so this backs up other callers.
 async function askModel(config, request) {
     const reply = await callModel(config, request);
     if (reply.mode === 'replace' && request.noteCut) {
