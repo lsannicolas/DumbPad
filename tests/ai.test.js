@@ -96,3 +96,17 @@ test('askModel sends a chat-completions call to Gemini and reads the mode', asyn
     await assert.rejects(ai.askModel(makeCfg({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }), req), (e) => e.status === 502);
     await assert.rejects(ai.askModel(makeCfg({ error: { message: 'quota exceeded' } }, false, 429), req), (e) => e.status === 502);
 });
+
+test('askModel refuses to rewrite a note the model saw only the start of', async () => {
+    const anthropic = (text) => ({ client: { beta: { messages: { create: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] }) } } }, model: 'claude-opus-5-5' });
+    const gemini = (text) => ({ provider: 'gemini', apiKey: 'k', model: 'gemini-4-hydrogen', fetch: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: text } }] }) }) });
+    const cut = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) + ' the tail' });
+    const whole = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) });
+    assert.ok(!cut.messages.at(-1).content.includes('the tail'));
+    for (const config of [anthropic, gemini]) {
+        await assert.rejects(ai.askModel(config('MODE: replace\n# Tidy'), cut), (e) => e.status === 422 && /too long to rewrite/.test(e.message));
+        // Adding to the end destroys nothing, and a note seen whole can still be rewritten.
+        assert.deepStrictEqual(await ai.askModel(config('MODE: add\n- more'), cut), { mode: 'add', text: '- more' });
+        assert.deepStrictEqual(await ai.askModel(config('MODE: replace\n# Tidy'), whole), { mode: 'replace', text: '# Tidy' });
+    }
+});

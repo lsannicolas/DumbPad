@@ -41,14 +41,16 @@ function aiConfig(env = process.env) {
     return { provider: 'anthropic', client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
 }
 
-// Checks the browser's request and builds { system, messages }. Throws an Error with .status 400 on bad input.
+// Checks the browser's request and builds { system, messages, noteCut }: noteCut says the note was too long for the
+// model to be shown all of it. Throws an Error with .status 400 on bad input.
 function buildMessages(body) {
     const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
     if (!body || typeof body !== 'object') throw bad('Expected a JSON body');
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) throw bad('Ask for something first');
     if (prompt.length > LIMITS.prompt) throw bad(`Keep the request under ${LIMITS.prompt} characters`);
-    const note = typeof body.note === 'string' ? body.note.slice(0, LIMITS.note) : '';
+    const whole = typeof body.note === 'string' ? body.note : '';
+    const note = whole.slice(0, LIMITS.note);
     const name = typeof body.notepadName === 'string' ? body.notepadName.slice(0, 200) : 'Untitled';
 
     const history = Array.isArray(body.history) ? body.history : [];
@@ -62,7 +64,7 @@ function buildMessages(body) {
         : `\n\n---\nThe current note "${name}" is empty.`;
     // The Messages API wants the conversation to start with the person and alternate; drop a leading answer.
     while (turns.length && turns[0].role !== 'user') turns.shift();
-    return { system: SYSTEM, messages: [...turns, { role: 'user', content: prompt + context }] };
+    return { system: SYSTEM, messages: [...turns, { role: 'user', content: prompt + context }], noteCut: whole.length > note.length };
 }
 
 // Strips one code fence wrapped around the whole reply, which models add despite being asked not to.
@@ -125,8 +127,18 @@ async function askGemini(config, { system, messages }) {
     return reply;
 }
 
+// One answer for the page. A replace overwrites the whole note, so it is an error when the model was shown only the
+// start of the note: the rest would be lost.
+async function askModel(config, request) {
+    const reply = await callModel(config, request);
+    if (reply.mode === 'replace' && request.noteCut) {
+        throw Object.assign(new Error(`This note is too long to rewrite (over ${LIMITS.note} characters), so nothing was written`), { status: 422 });
+    }
+    return reply;
+}
+
 // One model call: Gemini when configured, else Anthropic Messages API. Refusal or truncation is an error rather than half a note.
-async function askModel(config, { system, messages }) {
+async function callModel(config, { system, messages }) {
     if (config.provider === 'gemini') return askGemini(config, { system, messages });
     let response;
     try {
