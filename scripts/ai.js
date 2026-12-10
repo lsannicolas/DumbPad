@@ -1,8 +1,10 @@
-// Ask: the AI that writes into a note. The server calls the Anthropic API with the official SDK (ANTHROPIC_API_KEY;
-// AI_MODEL, default claude-opus-5-5); the browser never sees the key. The model says whether its text adds to the
-// note or replaces it; the page applies it at once and offers Undo.
+// Ask: the AI that writes into a note. Prefers Google Gemini (GEMINI_API_KEY, default gemini-4-hydrogen, via Google's
+// OpenAI-compatible endpoint) and falls back to Anthropic (ANTHROPIC_API_KEY, default claude-opus-5-5) when only that
+// key is set; the browser never sees the key. The model says whether its text adds to the note or replaces it; the
+// page applies it at once and offers Undo.
 const Anthropic = require('@anthropic-ai/sdk');
 
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
 // timeoutMs stays under Cloudflare's 100 seconds per answer.
 const LIMITS = { prompt: 4000, note: 20000, turn: 8000, turns: 12, maxTokens: 16000, timeoutMs: 90000 };
 
@@ -20,12 +22,23 @@ const SYSTEM = [
     'Make it as long as the request needs and no longer.',
 ].join(' ');
 
-// Ask is on when an API key is set. Returns the client and model, or null.
+// Ask is on when GEMINI_API_KEY or ANTHROPIC_API_KEY is set. Returns the client config, or null.
 function aiConfig(env = process.env) {
+    const geminiKey = (env.GEMINI_API_KEY || '').trim();
+    if (geminiKey) {
+        const baseUrl = (env.AI_BASE_URL || GEMINI_API_BASE).trim().replace(/\/+$/, '');
+        return {
+            provider: 'gemini',
+            apiKey: geminiKey,
+            baseUrl,
+            model: (env.AI_MODEL || 'gemini-4-hydrogen').trim(),
+            timeoutMs: LIMITS.timeoutMs,
+        };
+    }
     const apiKey = (env.ANTHROPIC_API_KEY || '').trim();
     if (!apiKey) return null;
     const client = new Anthropic({ apiKey, timeout: LIMITS.timeoutMs, maxRetries: 1 });
-    return { client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
+    return { provider: 'anthropic', client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
 }
 
 // Checks the browser's request and builds { system, messages }. Throws an Error with .status 400 on bad input.
@@ -66,9 +79,55 @@ function parseReply(raw) {
     return { mode: m ? m[1].toLowerCase() : 'add', text: cleanReply(m ? t.slice(m[0].length) : t) };
 }
 
-// One Messages API call. Refusal fallbacks are on ("default" picks the fallback model by refusal category); a
-// refusal from the whole chain, or an answer cut off at max_tokens, is an error rather than half a note.
+// One chat-completions call to Google's OpenAI-compatible Gemini API.
+async function askGemini(config, { system, messages }) {
+    const fetchImpl = config.fetch || global.fetch;
+    const url = `${(config.baseUrl || GEMINI_API_BASE).replace(/\/+$/, '')}/chat/completions`;
+    let res;
+    try {
+        res = await fetchImpl(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${config.apiKey}`,
+            },
+            body: JSON.stringify({
+                model: config.model,
+                max_tokens: LIMITS.maxTokens,
+                reasoning_effort: 'low',
+                messages: [{ role: 'system', content: system }, ...messages],
+            }),
+            signal: AbortSignal.timeout(config.timeoutMs || LIMITS.timeoutMs),
+        });
+    } catch (err) {
+        if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+            throw Object.assign(new Error('The model took too long'), { name: 'TimeoutError' });
+        }
+        throw err;
+    }
+    let data = null;
+    try {
+        data = await res.json();
+    } catch (_) {
+        data = null;
+    }
+    if (!res.ok) {
+        const msg = (data && data.error && data.error.message) || res.statusText || 'request failed';
+        throw Object.assign(new Error(`Gemini API answered ${res.status}: ${msg}`), { status: 502 });
+    }
+    const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+    if (!choice) throw Object.assign(new Error('Model gave an empty answer'), { status: 502 });
+    if (choice.finish_reason === 'content_filter') throw Object.assign(new Error('The model declined this request'), { status: 422 });
+    if (choice.finish_reason === 'length') throw Object.assign(new Error('The answer was too long'), { status: 502 });
+    const text = choice.message && typeof choice.message.content === 'string' ? choice.message.content : '';
+    const reply = parseReply(text);
+    if (!reply.text) throw Object.assign(new Error('Model gave an empty answer'), { status: 502 });
+    return reply;
+}
+
+// One model call: Gemini when configured, else Anthropic Messages API. Refusal or truncation is an error rather than half a note.
 async function askModel(config, { system, messages }) {
+    if (config.provider === 'gemini') return askGemini(config, { system, messages });
     let response;
     try {
         response = await config.client.beta.messages.create({
@@ -93,4 +152,4 @@ async function askModel(config, { system, messages }) {
     return reply;
 }
 
-module.exports = { LIMITS, SYSTEM, aiConfig, buildMessages, cleanReply, parseReply, askModel };
+module.exports = { GEMINI_API_BASE, LIMITS, SYSTEM, aiConfig, buildMessages, cleanReply, parseReply, askModel };

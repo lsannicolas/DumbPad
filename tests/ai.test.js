@@ -59,3 +59,40 @@ test('parseReply reads the mode line and treats anything else as an add', () => 
     assert.deepStrictEqual(ai.parseReply('# C\nMODE: replace'), { mode: 'add', text: '# C\nMODE: replace' });
     assert.deepStrictEqual(ai.parseReply('MODE: delete\nx'), { mode: 'add', text: 'MODE: delete\nx' });
 });
+
+test('GEMINI_API_KEY selects Google Gemini and prefers it over Anthropic', () => {
+    const config = ai.aiConfig({ GEMINI_API_KEY: 'AIza-test-key', ANTHROPIC_API_KEY: 'sk-ant-test' });
+    assert.strictEqual(config.provider, 'gemini');
+    assert.strictEqual(config.model, 'gemini-4-hydrogen');
+    assert.strictEqual(config.baseUrl, ai.GEMINI_API_BASE);
+    assert.strictEqual(ai.aiConfig({ GEMINI_API_KEY: 'k', AI_MODEL: 'gemini-3.5-flash-lite' }).model, 'gemini-3.5-flash-lite');
+});
+
+test('askModel sends a chat-completions call to Gemini and reads the mode', async () => {
+    let sentUrl;
+    let sentOpts;
+    const makeCfg = (resp, ok = true, status = 200) => ({
+        provider: 'gemini',
+        apiKey: 'AIza-test-key',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        model: 'gemini-4-hydrogen',
+        fetch: async (url, opts) => {
+            sentUrl = url;
+            sentOpts = opts;
+            return { ok, status, statusText: 'Err', json: async () => resp };
+        },
+    });
+    const req = ai.buildMessages({ prompt: 'tidy', note: 'x' });
+    const out = await ai.askModel(makeCfg({ choices: [{ finish_reason: 'stop', message: { content: 'MODE: replace\n# Clean' } }] }), req);
+    assert.deepStrictEqual(out, { mode: 'replace', text: '# Clean' });
+    assert.strictEqual(sentUrl, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+    assert.strictEqual(sentOpts.headers.Authorization, 'Bearer AIza-test-key');
+    const body = JSON.parse(sentOpts.body);
+    assert.strictEqual(body.model, 'gemini-4-hydrogen');
+    assert.strictEqual(body.reasoning_effort, 'low');
+    assert.strictEqual(body.messages[0].role, 'system');
+    assert.strictEqual(body.messages[0].content, ai.SYSTEM);
+    await assert.rejects(ai.askModel(makeCfg({ choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }), req), (e) => e.status === 422);
+    await assert.rejects(ai.askModel(makeCfg({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }), req), (e) => e.status === 502);
+    await assert.rejects(ai.askModel(makeCfg({ error: { message: 'quota exceeded' } }, false, 429), req), (e) => e.status === 502);
+});
