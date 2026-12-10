@@ -2,6 +2,10 @@
 // written into that note straight away: added at the end, or replacing it when the model was asked to rework the
 // whole note. A one-line status above the bar says what happened and offers Undo until the note is typed in again.
 
+// What the server reads of a request (LIMITS in scripts/ai.js; tests/ask.test.js keeps the two equal). Only that much
+// is posted, so a long note or a long run of answers cannot push the request past the server's 100 KB body limit.
+const READS = { note: 20000, turn: 8000, turns: 12 };
+
 export class AskManager {
     constructor({ fetchWithPin, getNote, addToNote, setNote, editor }) {
         Object.assign(this, { fetchWithPin, getNote, addToNote, setNote });
@@ -57,6 +61,8 @@ export class AskManager {
         if (!prompt || this.busy) return;
         const note = this.getNote();
         if (this.historyNoteId !== note.id) { this.history = []; this.historyNoteId = note.id; }
+        const sent = note.content.slice(0, READS.note);
+        const history = this.history.slice(-READS.turns).map((t) => ({ role: t.role, content: t.content.slice(0, READS.turn) }));
         this.busy = true;
         this.send.disabled = true;
         this.input.value = '';
@@ -67,7 +73,7 @@ export class AskManager {
             const res = await this.fetchWithPin('/api/ai', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, note: note.content, notepadName: note.name, history: this.history }),
+                body: JSON.stringify({ prompt, note: sent, notepadName: note.name, history }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || `Ask answered ${res.status}`);
@@ -75,6 +81,13 @@ export class AskManager {
 
             const before = this.getNote().content;
             const replace = data.mode === 'replace' && before.trim();
+            // A rewrite overwrites the whole note, so it goes only over the exact text Ask was given: never over a
+            // tail too long to send, nor over what was typed or synced in while Ask was writing.
+            if (replace && before !== sent) {
+                throw new Error(note.content.length > sent.length
+                    ? `This note is too long to rewrite (over ${READS.note} characters), so nothing was written`
+                    : 'The note changed while Ask was writing, so nothing was written');
+            }
             this.applying = true;
             try { replace ? this.setNote(data.text) : this.addToNote(data.text); } finally { this.applying = false; }
             this.history.push({ role: 'user', content: prompt }, { role: 'assistant', content: `MODE: ${data.mode}\n${data.text}` });
