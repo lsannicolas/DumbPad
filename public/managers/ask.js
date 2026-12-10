@@ -3,7 +3,7 @@
 // whole note. A one-line status above the bar says what happened and offers Undo until the note is typed in again.
 
 // What the server reads of a request (LIMITS in scripts/ai.js; tests/ask.test.js keeps the two equal). Only that much
-// is posted, so a long note or a long run of answers cannot push the request past the server's 100 KB body limit.
+// is posted: the server takes a 100 KB body, and the whole note with every earlier answer soon went over it.
 const READS = { note: 20000, turn: 8000, turns: 12 };
 
 export class AskManager {
@@ -77,6 +77,7 @@ export class AskManager {
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || `Ask answered ${res.status}`);
+            if (typeof data.text !== 'string' || !data.text) throw new Error('Ask gave no answer, so nothing was written');
             if (this.getNote().id !== note.id) throw new Error('You switched notes, so nothing was written');
 
             const before = this.getNote().content;
@@ -85,7 +86,7 @@ export class AskManager {
             // tail too long to send, nor over what was typed or synced in while Ask was writing.
             if (replace && before !== sent) {
                 throw new Error(note.content.length > sent.length
-                    ? `This note is too long to rewrite (over ${READS.note} characters), so nothing was written`
+                    ? `Too long to rewrite (over ${READS.note} characters), so nothing was written`
                     : 'The note changed while Ask was writing, so nothing was written');
             }
             this.applying = true;

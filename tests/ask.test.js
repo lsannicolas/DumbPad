@@ -16,7 +16,7 @@ async function page(content, answer, during = () => {}) {
     const ask = new AskManager({
         editor: element(),
         getNote: () => ({ ...note }),
-        addToNote: (text) => { note.content += `\n\n${text}`; },
+        addToNote: (text) => { note.content += `\n\n${text.replace(/\s+$/, '')}`; },
         setNote: (text) => { note.content = text; },
         fetchWithPin: async (url, options) => { posts.push(options.body); during(note); return answer(); },
     });
@@ -39,6 +39,14 @@ test('an answer that failed leaves the note untouched', async () => {
     await p.ask.ask('tidy this');
     assert.strictEqual(p.note.content, 'milk');
     assert.strictEqual(p.status(), 'Failed to fetch Try again');
+
+    // Nor does an answer that was cut off on the way (a 200 whose body does not parse), or one with no text in it.
+    for (const answer of [() => ({ ok: true, status: 200, json: async () => { throw new Error('cut off'); } }), answers({ mode: 'replace' })]) {
+        p = await page('milk', answer);
+        await p.ask.ask('tidy this');
+        assert.strictEqual(p.note.content, 'milk');
+        assert.strictEqual(p.status(), 'Ask gave no answer, so nothing was written Try again');
+    }
 });
 
 test('a rewrite is written only over the exact text Ask was given', async () => {
@@ -47,13 +55,13 @@ test('a rewrite is written only over the exact text Ask was given', async () => 
     let p = await page(long, answers({ mode: 'replace', text: '# Tidy' }));
     await p.ask.ask('tidy this');
     assert.ok(p.note.content === long, 'the long note is untouched');
-    assert.match(p.status(), /too long to rewrite .* nothing was written Try again$/);
+    assert.strictEqual(p.status(), `Too long to rewrite (over ${ai.LIMITS.note} characters), so nothing was written Try again`);
 
     // Nor did it see what was typed, or synced in from another device, while it was writing.
     p = await page('milk', answers({ mode: 'replace', text: '- [ ] milk' }), (note) => { note.content += '\neggs'; });
     await p.ask.ask('make this a checklist');
     assert.strictEqual(p.note.content, 'milk\neggs');
-    assert.match(p.status(), /changed while Ask was writing, so nothing was written Try again$/);
+    assert.strictEqual(p.status(), 'The note changed while Ask was writing, so nothing was written Try again');
 
     // Adding to the end destroys nothing, so it still lands in both cases.
     p = await page(long, answers({ mode: 'add', text: '- more' }), (note) => { note.content += '\neggs'; });

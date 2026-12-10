@@ -133,7 +133,7 @@ async function askGemini(config, { system, messages }) {
 async function askModel(config, request) {
     const reply = await callModel(config, request);
     if (reply.mode === 'replace' && request.noteCut) {
-        throw Object.assign(new Error(`This note is too long to rewrite (over ${LIMITS.note} characters), so nothing was written`), { status: 422 });
+        throw Object.assign(new Error(`Too long to rewrite (over ${LIMITS.note} characters), so nothing was written`), { status: 422 });
     }
     return reply;
 }

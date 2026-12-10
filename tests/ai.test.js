@@ -103,8 +103,9 @@ test('askModel refuses to rewrite a note the model saw only the start of', async
     const cut = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) + ' the tail' });
     const whole = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) });
     assert.ok(!cut.messages.at(-1).content.includes('the tail'));
+    const refusal = `Too long to rewrite (over ${ai.LIMITS.note} characters), so nothing was written`;
     for (const config of [anthropic, gemini]) {
-        await assert.rejects(ai.askModel(config('MODE: replace\n# Tidy'), cut), (e) => e.status === 422 && /too long to rewrite/.test(e.message));
+        await assert.rejects(ai.askModel(config('MODE: replace\n# Tidy'), cut), (e) => e.status === 422 && e.message === refusal);
         // Adding to the end destroys nothing, and a note seen whole can still be rewritten.
         assert.deepStrictEqual(await ai.askModel(config('MODE: add\n- more'), cut), { mode: 'add', text: '- more' });
         assert.deepStrictEqual(await ai.askModel(config('MODE: replace\n# Tidy'), whole), { mode: 'replace', text: '# Tidy' });
