@@ -4,7 +4,8 @@
 
 // What the server reads of a request (LIMITS in scripts/ai.js; tests/ask.test.js keeps the two equal). Only that much
 // is posted: the server takes a 100 KB body, and the whole note with every earlier answer soon went over it.
-const READS = { note: 20000, turn: 8000, turns: 12 };
+// bytes stays under express.json's 100 KB: text that is not plain ASCII takes up to 3 bytes a character.
+const READS = { note: 20000, turn: 8000, turns: 12, bytes: 90000 };
 
 export class AskManager {
     constructor({ fetchWithPin, getNote, addToNote, setNote, editor }) {
@@ -63,6 +64,10 @@ export class AskManager {
         if (this.historyNoteId !== note.id) { this.history = []; this.historyNoteId = note.id; }
         const sent = note.content.slice(0, READS.note);
         const history = this.history.slice(-READS.turns).map((t) => ({ role: t.role, content: t.content.slice(0, READS.turn) }));
+        const post = () => JSON.stringify({ prompt, note: sent, notepadName: note.name, history });
+        let body = post();
+        // The oldest question and answer make room first; the note itself always fits (3 bytes x 20,000).
+        while (history.length && new TextEncoder().encode(body).length > READS.bytes) { history.splice(0, 2); body = post(); }
         this.busy = true;
         this.send.disabled = true;
         this.input.value = '';
@@ -73,7 +78,7 @@ export class AskManager {
             const res = await this.fetchWithPin('/api/ai', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, note: sent, notepadName: note.name, history }),
+                body,
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || `Ask answered ${res.status}`);

@@ -86,3 +86,15 @@ test('the page posts only what Ask reads, however long the note and the earlier 
     // express.json's default limit. This request used to be over it, and the server answered a bare 413.
     assert.ok(Buffer.byteLength(p.posts.at(-1)) < 100 * 1024);
 });
+
+test('a post stays under the server limit when the text is not plain ASCII', async () => {
+    // "€" is 3 bytes in UTF-8, so the character caps alone allow about three times 100 KB.
+    const p = await page('€'.repeat(300000), answers({ mode: 'add', text: '€'.repeat(ai.LIMITS.turn) }));
+    for (let i = 0; i < 8; i++) await p.ask.ask(`more ${i}`);
+    const post = p.posts.at(-1);
+    assert.ok(Buffer.byteLength(post) < 100 * 1024, `posted ${Buffer.byteLength(post)} bytes`);
+    const body = JSON.parse(post);
+    // The note is kept whole as sent; the oldest turns make room, and the conversation still starts with the person.
+    assert.strictEqual(body.note.length, ai.LIMITS.note);
+    assert.ok(body.history.length > 0 && body.history[0].role === 'user');
+});
