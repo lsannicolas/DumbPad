@@ -110,3 +110,15 @@ test('askModel refuses to rewrite a note the model saw only the start of', async
         assert.deepStrictEqual(await ai.askModel(config('MODE: replace\n# Tidy'), whole), { mode: 'replace', text: '# Tidy' });
     }
 });
+
+test('one attempt per answer: a call that timed out is not made again', async () => {
+    // Cloudflare gives up on the page's request at 100 seconds, so a second attempt would answer nobody.
+    const { client } = ai.aiConfig({ ANTHROPIC_API_KEY: 'sk-ant-test' });
+    assert.strictEqual(client.maxRetries, 0);
+    assert.strictEqual(client.timeout, ai.LIMITS.timeoutMs);
+    assert.ok(ai.LIMITS.timeoutMs < 100000);
+    let calls = 0;
+    const gemini = { provider: 'gemini', apiKey: 'k', model: 'gemini-4-hydrogen', fetch: async () => { calls++; throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); } };
+    await assert.rejects(ai.askModel(gemini, ai.buildMessages({ prompt: 'go' })), (e) => e.name === 'TimeoutError');
+    assert.strictEqual(calls, 1);
+});

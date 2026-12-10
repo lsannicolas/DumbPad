@@ -37,7 +37,8 @@ function aiConfig(env = process.env) {
     }
     const apiKey = (env.ANTHROPIC_API_KEY || '').trim();
     if (!apiKey) return null;
-    const client = new Anthropic({ apiKey, timeout: LIMITS.timeoutMs, maxRetries: 1 });
+    // No retries: the SDK would start a timed-out call again, and the answer would come after Cloudflare gave up.
+    const client = new Anthropic({ apiKey, timeout: LIMITS.timeoutMs, maxRetries: 0 });
     return { provider: 'anthropic', client, model: (env.AI_MODEL || 'claude-opus-5-5').trim() };
 }
 
