@@ -96,3 +96,30 @@ test('askModel sends a chat-completions call to Gemini and reads the mode', asyn
     await assert.rejects(ai.askModel(makeCfg({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }), req), (e) => e.status === 502);
     await assert.rejects(ai.askModel(makeCfg({ error: { message: 'quota exceeded' } }, false, 429), req), (e) => e.status === 502);
 });
+
+test('askModel refuses to rewrite a note the model saw only the start of', async () => {
+    const anthropic = (text) => ({ client: { beta: { messages: { create: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] }) } } }, model: 'claude-opus-5-5' });
+    const gemini = (text) => ({ provider: 'gemini', apiKey: 'k', model: 'gemini-4-hydrogen', fetch: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: text } }] }) }) });
+    const cut = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) + ' the tail' });
+    const whole = ai.buildMessages({ prompt: 'tidy', note: 'n'.repeat(ai.LIMITS.note) });
+    assert.ok(!cut.messages.at(-1).content.includes('the tail'));
+    const refusal = `Too long to rewrite (over ${ai.LIMITS.note} characters), so nothing was written`;
+    for (const config of [anthropic, gemini]) {
+        await assert.rejects(ai.askModel(config('MODE: replace\n# Tidy'), cut), (e) => e.status === 422 && e.message === refusal);
+        // Adding to the end destroys nothing, and a note seen whole can still be rewritten.
+        assert.deepStrictEqual(await ai.askModel(config('MODE: add\n- more'), cut), { mode: 'add', text: '- more' });
+        assert.deepStrictEqual(await ai.askModel(config('MODE: replace\n# Tidy'), whole), { mode: 'replace', text: '# Tidy' });
+    }
+});
+
+test('one attempt per answer: a call that timed out is not made again', async () => {
+    // Cloudflare gives up on the page's request at 100 seconds, so a second attempt would answer nobody.
+    const { client } = ai.aiConfig({ ANTHROPIC_API_KEY: 'sk-ant-test' });
+    assert.strictEqual(client.maxRetries, 0);
+    assert.strictEqual(client.timeout, ai.LIMITS.timeoutMs);
+    assert.ok(ai.LIMITS.timeoutMs < 100000);
+    let calls = 0;
+    const gemini = { provider: 'gemini', apiKey: 'k', model: 'gemini-4-hydrogen', fetch: async () => { calls++; throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); } };
+    await assert.rejects(ai.askModel(gemini, ai.buildMessages({ prompt: 'go' })), (e) => e.name === 'TimeoutError');
+    assert.strictEqual(calls, 1);
+});
