@@ -1,12 +1,15 @@
-/* Home UI base. The source is ui/base.css; every app serves a byte-for-byte copy (ui/sync.sh writes them,
-   tests/test_ui_base.py fails when one drifts). The rules it carries out are in DESIGN.md.
-   An app loads this file first, then its own stylesheet, where it may set --accent, --accent-2, --disp and,
-   for an app with its own palette, --bg --fg --panel --border. Everything below follows from those. */
+/* Home UI base. The source is lsannicolas/ui-kit's base.css; every app serves a byte-for-byte copy of a tagged release (in
+   home-microservices ui/sync.sh writes them and tests/test_ui_base.py fails when one drifts). The rules it carries out are in DESIGN.md.
+   An app names its colours on <html> and never sets them itself: data-app picks its identity (Identities, below) and, if it has its own
+   light and dark switch, data-ui-scheme says which is on (Light, below). It loads this file first, then its own stylesheet, which may
+   set --disp. Everything below follows from those. */
 
 :root {
   color-scheme: dark light;
-  --bg: #0a0d13; --fg: #e8eef5; --panel: #13161c; --border: #3b3e44; --accent: #ff6f7d; --accent-ink: #0b0b0b;
-  --accent-2: #e8a43c; /* the partner colour: only ever in the background glow */
+  /* The dark scheme. A colour an identity can change is read through var(): the app's own (Identities, below), else the house's. */
+  --bg: var(--app-dark-bg, #0a0d13); --fg: var(--app-dark-fg, #e8eef5); --panel: var(--app-dark-panel, #13161c); --border: var(--app-dark-border, #3b3e44);
+  --accent: var(--app-dark-accent, #ff6f7d); --accent-ink: var(--app-dark-accent-ink, #0b0b0b);
+  --accent-2: var(--app-dark-accent-2, #e8a43c); /* the partner colour: only ever in the background glow */
   --ok: #4cc38a; --warn: #e0b050; --danger: #f07a78; --info: #5ea3f2; --ink: rgb(0 0 0 / .35); --hi: #ffffff;
   --card: color-mix(in srgb, var(--fg) 5%, var(--bg));   --card-2: color-mix(in srgb, var(--fg) 9%, var(--bg));
   --muted: color-mix(in srgb, var(--fg) 85%, var(--bg)); --faint: color-mix(in srgb, var(--fg) 72%, var(--bg));
@@ -27,6 +30,9 @@
   --r-xl: 26px; --r-lg: 18px; --r: 12px; --r-xs: 6px; --round: 999px;
 
   --shadow-1: 0 1px 2px var(--ink); --shadow-2: 0 8px 24px var(--ink); --shadow-3: 0 24px 64px var(--ink);
+  /* Layers, bottom to top: the page, a bar that floats on it (the tab bar), the veil that dims them, a sheet on the veil. The side drawer
+     is a popover, so the browser keeps it and its veil above all three. */
+  --z-bar: 20; --z-veil: 30; --z-sheet: 40;
   /* Motion. Things arrive in --t-enter and leave quicker, in --t-exit; an indicator glides in --t-glide on the soft overshoot; a page pushed
      over another takes --t-push. */
   --t-enter: 260ms; --t-exit: 160ms; --t-glide: 320ms; --t-push: 340ms; --dur-1: 120ms; --dur-press: 180ms;
@@ -48,26 +54,82 @@
   --glass-rim: inset 0 1px 0 rgb(255 255 255 / .30), inset 0 0 0 1px rgb(255 255 255 / .08);
   --glass-shadow: var(--glass-rim), 0 8px 28px rgb(0 0 0 / .26), 0 1px 3px rgb(0 0 0 / .12);
   --lens: rgb(255 255 255 / .16); --lens-soft: rgb(255 255 255 / .12); /* a step brighter since 2026-11-25: at .13 and .07 the current thing and a quiet control were hard to find on the glass */
+  /* A group of rows on a glass sheet, one shade up from it; the veil that dims the page behind a sheet (Odysseus dims with half black). */
+  --glass-group: color-mix(in srgb, var(--fg) 6%, transparent); --veil: rgb(0 0 0 / .5);
 
-  /* Light. The glow stops where secondary text still holds 7:1 at its brightest point. One lit control per view. */
-  --aura-cap: 30%; --aura-cap-b: 20%;
+  /* Light. The glow stops where secondary text still holds 7:1 under both lights at their brightest (DESIGN.md, Light). One lit control
+     per view. */
+  --aura-cap: var(--app-dark-aura-cap, 30%); --aura-cap-b: var(--app-dark-aura-cap-b, 20%);
   --lit: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, var(--hi)), var(--accent));
   --lit-shadow: 0 10px 22px -10px color-mix(in srgb, var(--accent) 60%, transparent);
   /* The tab bar's glass is the system's neutral grey over any app, so it does not follow --panel. */
   --tb-glass: var(--glass); --tb-solid: var(--glass-ink); --tb-lens: var(--lens); --tb-rim-top: rgb(255 255 255 / .42); --tb-rim: rgb(255 255 255 / .08); --tb-fg: #f5f5f7;
   --tb-shadow: 0 8px 28px rgb(0 0 0 / .26), 0 1px 3px rgb(0 0 0 / .12);
 }
-/* An app with one dark look (Digest, the fleet map) puts data-ui-dark on <html>: without it a phone in light mode gave a dark app light glass
-   bars and a dark lens. :where() keeps this block the weight of a plain :root, so an app's own palette still outranks it. */
+/* The light scheme. The page follows the system unless it says otherwise on <html> (DESIGN.md, Light):
+     data-ui-scheme="light" or "dark"   an app with its own light and dark switch (Scratch, Slate) sets this as the switch changes;
+     data-ui-dark                       an app with one dark look (Digest, the fleet map, the Stash feed) is always dark. Without it a phone
+                                        in light mode gave a dark app light glass bars and a dark lens.
+   So the light block is written twice, once for the system's choice and once for the app's, and color-scheme follows whichever is on.
+   The two must stay the same: the self-test fails when any token differs. :where() keeps each the weight of a plain :root, so an app's
+   own stylesheet, loaded after this one, still outranks it. */
 @media (prefers-color-scheme: light) {
-  :root:where(:not([data-ui-dark])) {
-    --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: #c92a45; --accent-ink: #ffffff;
-    --accent-2: #b06a12; --ok: #1d7a4f; --warn: #8a6100; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
-    --aura-cap: 20%; --aura-cap-b: 13%;
+  :root:where(:not([data-ui-dark], [data-ui-scheme="dark"])) {
+    color-scheme: light;
+    --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: var(--app-light-accent, #c92a45); --accent-ink: var(--app-light-accent-ink, #ffffff);
+    --accent-2: var(--app-light-accent-2, #b06a12); --ok: #1b6f48; --warn: #825b00; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
+    --aura-cap: var(--app-light-aura-cap, 20%); --aura-cap-b: var(--app-light-aura-cap-b, 13%);
     --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
     --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
+    --glass-group: color-mix(in srgb, var(--hi) 80%, transparent); --veil: rgb(20 26 38 / .28); /* on light glass the shade up is lighter, as iOS draws white groups on grey */
     --tb-rim-top: rgb(255 255 255 / 1); --tb-rim: rgb(0 0 0 / .07); --tb-fg: #1c1c1e;
   }
+}
+:root:where([data-ui-scheme="light"]:not([data-ui-dark])) {
+  color-scheme: light;
+  --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: var(--app-light-accent, #c92a45); --accent-ink: var(--app-light-accent-ink, #ffffff);
+  --accent-2: var(--app-light-accent-2, #b06a12); --ok: #1b6f48; --warn: #825b00; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
+  --aura-cap: var(--app-light-aura-cap, 20%); --aura-cap-b: var(--app-light-aura-cap-b, 13%);
+  --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
+  --glass-group: color-mix(in srgb, var(--hi) 80%, transparent); --veil: rgb(20 26 38 / .28); /* on light glass the shade up is lighter, as iOS draws white groups on grey */
+  --tb-rim-top: rgb(255 255 255 / 1); --tb-rim: rgb(0 0 0 / .07); --tb-fg: #1c1c1e;
+}
+:root:where([data-ui-dark], [data-ui-scheme="dark"]) { color-scheme: dark; }
+
+/* Identities (DESIGN.md, Light; owner, 2026-12-13: one colour identity per app, its colours here and nowhere else). An app names itself
+   on <html>, as in <html data-app="ops">, and takes its accent, partner and glow caps, dark and light, from its rule below; with no
+   data-app it keeps the house coral. A rule holds what differs from the house, both schemes side by side, and the scheme blocks above read
+   it. An app that is dark only has no light values. Every accent holds 4.5:1 as words in the lens, on glass with the glow at its
+   brightest under it too, and every pair of caps keeps secondary text at 7:1 where both lights add up (DESIGN.md, Light); the self-test
+   proves both for each rule. */
+:root:where([data-app="slate"]) {       /* Slate: violet, gold glow (owner, 2026-12-13: "The gold is fine"). The approved dark #a18bf3 failed the
+                                           lens and is lightened to pass it (DESIGN.md, Light). */
+  --app-dark-accent: #c5baff; --app-dark-accent-2: #d2a249; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
+  --app-light-accent: #5528a9; --app-light-accent-2: #946900; --app-light-aura-cap: 17%; --app-light-aura-cap-b: 11%;
+}
+:root:where([data-app="catalog"]) {     /* Catalog: sky blue, mint glow */
+  --app-dark-accent: #80cbff; --app-dark-accent-2: #42c3a6; --app-dark-aura-cap: 19%; --app-dark-aura-cap-b: 13%;
+  --app-light-accent: #00589a; --app-light-accent-2: #09856e; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+}
+:root:where([data-app="ops"]) {         /* Home ops: cyan, amber glow */
+  --app-dark-accent: #59d6dd; --app-dark-accent-2: #d79f4c; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
+  --app-light-accent: #005f67; --app-light-accent-2: #986600; --app-light-aura-cap: 17%; --app-light-aura-cap-b: 11%;
+}
+:root:where([data-app="fleet-map"]) {   /* the fleet map: magenta, teal glow; dark only */
+  --app-dark-accent: #ffa9da; --app-dark-accent-2: #2ac3bb; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
+}
+:root:where([data-app="scratch"]) {     /* Scratch: highlighter lime, amber glow */
+  --app-dark-accent: #e5e254; --app-dark-accent-2: #db9d4f; --app-dark-aura-cap: 18%; --app-dark-aura-cap-b: 12%;
+  --app-light-accent: #565a00; --app-light-accent-2: #9d6304; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+}
+:root:where([data-app="stash"]) {       /* Stash: emerald, sky glow (the feed is dark only and puts data-ui-dark on <html>) */
+  --app-dark-accent: #61da92; --app-dark-accent-2: #5cb4ef; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
+  --app-light-accent: #006336; --app-light-accent-2: #1479b0; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+}
+:root:where([data-app="digest"]) {      /* Digest: amber, rose glow, and its own ground; dark only. Its lighter amber keeps the glow low. */
+  --app-dark-bg: oklch(13.2% 0.022 258); --app-dark-fg: oklch(93.5% 0.012 85); --app-dark-panel: oklch(16.4% 0.022 258); --app-dark-border: oklch(27% 0.02 258);
+  --app-dark-accent: oklch(82% 0.095 68); --app-dark-accent-ink: oklch(20% 0.03 62); --app-dark-accent-2: oklch(70% 0.13 18); --app-dark-aura-cap: 14%; --app-dark-aura-cap-b: 10%;
 }
 @media (pointer: coarse) { :root { --ctl: 44px; --ctl-band: 5px; } }
 
@@ -96,7 +158,7 @@
 }
 .ui-glass { background: var(--glass-sheen), var(--glass); }
 .ui-glass-dense { background: var(--glass-dense); }
-/* The current thing in a group (a chip, a segment, a row): the lens, its words in the accent, no outline. */
+/* The current thing in a group (a chip, a tab, a row): the lens, its words in the accent, no outline. */
 .ui-lens { border-color: transparent; background: var(--lens); color: var(--accent); box-shadow: none; }
 .ui-lit { background: var(--lit); color: var(--accent-ink); box-shadow: var(--lit-shadow); }
 
@@ -138,7 +200,8 @@
 .ui-switch:disabled { opacity: .55; cursor: default; }
 @media (pointer: coarse) { .ui-switch { height: var(--ctl); border-block-width: calc((var(--ctl) - 30px) / 2); } }
 
-/* A segmented control (DESIGN.md, Controls): one capsule of --lens-soft, the chosen segment in the lens with its words in the accent. Markup:
+/* A segmented control (DESIGN.md, Controls): one capsule of --lens-soft, the chosen segment in the lens with its words in the text colour.
+   (Words in the accent fell under 4.5:1 on the lens over the capsule for most identities: the review, 2026-12-13.) Markup:
      <div class="ui-seg" role="group" aria-label="View"> <button aria-pressed="true">List</button> <button aria-pressed="false">Month</button> </div>
    (aria-selected and aria-checked mark the chosen one as well). On a touch screen the capsule and the lens are drawn thin while each segment
    keeps its --ctl target. An app that wants the lens to glide between segments positions one shape itself (No jump cuts, below). */
@@ -146,7 +209,7 @@
 .ui-seg::before { content: ""; position: absolute; inset: var(--ctl-band) 0; z-index: -1; border-radius: inherit; background: var(--lens-soft); box-shadow: var(--glass-rim); }
 .ui-seg > * { position: relative; flex: 1 0 auto; min-height: var(--ctl); margin: 0; padding: 0 var(--sp-4); border: 0; border-radius: var(--round); background: none; box-shadow: none;
   color: var(--muted); font: 550 var(--fs-meta)/1 var(--disp); white-space: nowrap; cursor: pointer; }
-.ui-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) { color: var(--accent); }
+.ui-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) { color: var(--fg); }
 .ui-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"])::before { content: ""; position: absolute; inset: calc(var(--ctl-band) + 3px) 3px; z-index: -1;
   border-radius: inherit; background: var(--lens); }
 .ui-seg > :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -191,7 +254,7 @@
 :root { --tabbar-foot: max(calc(env(safe-area-inset-bottom, 0px) - 8px), 12px); --tabbar-h: 54px; --tabbar-w: 66px; --tabbar-side: max(16px, env(safe-area-inset-right, 0px));
   --tabbar-keep-l: 12px; --tabbar-keep-r: calc(var(--tabbar-side) + var(--tabbar-w) + 8px); }
 @media (max-width: 1099px) {
-  .ui-tabbar { position: fixed; z-index: 20; left: auto; right: var(--tabbar-side); bottom: var(--tabbar-foot); display: flex; flex-direction: row; gap: 0;
+  .ui-tabbar { position: fixed; z-index: var(--z-bar); left: auto; right: var(--tabbar-side); bottom: var(--tabbar-foot); display: flex; flex-direction: row; gap: 0;
     margin: 0; padding: 4px; border: 0; border-radius: var(--round); overflow: visible; background: var(--tb-glass); color: var(--tb-fg);
     -webkit-backdrop-filter: blur(12px) saturate(1.8); backdrop-filter: blur(12px) saturate(1.8);
     box-shadow: var(--tb-shadow); transform-origin: 100% 100%; transition: scale var(--t-enter) var(--ease-glide); }
@@ -252,6 +315,112 @@
   .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 50px; }
 }
 
+/* The side drawer (DESIGN.md, Screens: more than five places; owner, 2026-12-13, Odysseus's pattern in the house look). One <nav> holds an
+   app's places. Under 1100 px a menu button at the leading end of the glass top bar opens it as a glass sheet from the left, over a
+   dimmed veil; from 1100 px the same nav stands as a rail on the left in the page's flow, with no button and no veil. It is a popover, so
+   the browser opens it, closes it on Escape, keeps it above every layer and moves focus in and back to the button. Under 1100 px the nav
+   itself is the veil, so a tap beside the sheet lands on it and never on the page. Markup:
+     <header class="top ui-glass"> <button class="ui-drawer-btn" popovertarget="places" aria-label="Sections"> <svg/> </button> <span>Storage</span> ...
+     <nav class="ui-drawer" id="places" popover aria-label="Sections"> <div class="ui-drawer-sheet">
+       <div class="ui-drawer-head"> <button class="ui-drawer-btn" popovertarget="places" popovertargetaction="hide" aria-label="Close" autofocus> <svg/> </button> Home ops </div>
+       <div class="ui-drawer-scroll">
+         <p class="ui-drawer-h">Status</p>
+         <ul> <li><a href="#overview"> <svg/> <span>Overview</span> <span class="ui-drawer-n">4</span> </a></li>
+              <li><a href="#storage" aria-current="page"> <svg/> <span>Storage</span> <span class="ui-drawer-end" data-tone="warn">91% full</span> </a></li> </ul>
+         ... a .ui-drawer-h and a <ul> for each group, then
+         <p class="ui-drawer-foot">homeserver, gathered Sun 14:32</p>
+       </div> </div> </nav>
+   The bar's title names the current place; the app's name is in the drawer's head (and the rail's). The current row carries aria-current
+   and sits in the lens with its words in the accent: each row carries its group's fill and the lens replaces it, so the current row has
+   the tab bar's ground. At a row's end, .ui-drawer-n is a count in the accent, for what needs you, and .ui-drawer-end a few words in
+   --faint; data-tone="danger", "warn", "ok" or "info" gives them that colour and a dot. The head stays put and the rest scrolls. The
+   close button opens where the menu button was when the bar stands 12 px inside the insets with the button 8 px in from its leading end
+   and its top, as the sheet stands 8 px inside them (each inside its 1 px glass border). While it is open the page behind is inert, all
+   but the menu button: the browser puts an open popover's rows in the Tab order right after the button that opened it, so with that
+   button inert, Tab left the drawer for good (the review, 2026-12-13). The menu button stays reachable under the close button, which
+   draws its focus ring for it. The app adds these lines (hidePopover() on a closed drawer does nothing):
+     const nav = document.getElementById('places'), keep = [nav, ...document.querySelectorAll('[popovertarget="places"]:not(#places *)')], behind = [];
+     for (const k of keep) for (let el = k; el !== document.body; el = el.parentElement) behind.push(...[...el.parentElement.children].filter((c) => !keep.some((x) => c.contains(x))));
+     nav.addEventListener('beforetoggle', (e) => behind.forEach((el) => { el.inert = e.newState === 'open'; }));   // the page behind is inert, not the menu button
+     nav.addEventListener('click', (e) => { if (e.target === nav || e.target.closest('li')) nav.hidePopover(); });   // a tap on the veil, a pick
+     let x0, y0; nav.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; });                   // a swipe left
+     nav.addEventListener('pointerup', (e) => { if (x0 - e.clientX > 60 && x0 - e.clientX > Math.abs(e.clientY - y0)) nav.hidePopover(); });
+     matchMedia('(min-width: 1100px)').addEventListener('change', (e) => {   // wider it is the rail: never left open, focus on the current place
+       if (e.matches && nav.matches(':popover-open')) { nav.hidePopover(); nav.querySelector('[aria-current]')?.focus(); } });
+   and, as it changes place, moves aria-current and the bar's title. Where the rail stands is the app's layout: the nav is one item of the
+   page's grid. */
+.ui-drawer-btn { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--ctl); height: var(--ctl); margin: 0; padding: 0;
+  border: var(--ctl-band) solid transparent; border-radius: 50%; background: var(--lens-soft) padding-box; color: inherit; cursor: pointer; }
+@media (hover: hover) { .ui-drawer-btn:hover { background-color: var(--lens); } }
+.ui-drawer-btn:active { background-color: var(--lens); }
+.ui-drawer-btn svg { width: 20px; height: 20px; }
+.ui-drawer-btn:focus-visible, .ui-drawer li > :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* the menu button, focused under the open sheet, shows its ring on the close button that stands over it (Enter on either closes it) */
+:root:has(.ui-drawer-btn:not(.ui-drawer *):focus-visible) .ui-drawer:popover-open .ui-drawer-head .ui-drawer-btn { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ui-drawer { box-sizing: border-box; margin: 0; padding: 0; border: 0; background: transparent; color: var(--fg); overflow: visible; }
+.ui-drawer-sheet { box-sizing: border-box; display: flex; flex-direction: column; padding: var(--sp-2); border: 1px solid var(--glass-line); border-radius: var(--r-xl);
+  touch-action: pan-y; }
+.ui-drawer-head { flex: none; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl); padding: var(--sp-1); font: 600 17px/1.2 var(--disp); }
+/* pan-y on the scroller too: the rows inside it take their touch-action from it, and a horizontal swipe must stay with the script */
+.ui-drawer-scroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.ui-drawer-scroll > * { flex: none; }
+.ui-drawer-h { margin: var(--sp-4) var(--sp-3) var(--sp-2); color: var(--faint); font: 600 var(--fs-label)/1.3 var(--sans); }
+.ui-drawer ul { margin: 0; padding: 0; list-style: none; border-radius: var(--r-lg); overflow: hidden; }
+.ui-drawer li > :is(a, button) { display: flex; align-items: center; gap: var(--sp-3); box-sizing: border-box; width: 100%; min-height: var(--ctl); margin: 0;
+  padding: var(--sp-2) var(--sp-3); border: 0; background: var(--glass-group); color: inherit; font: 550 var(--fs-lead)/1.25 var(--disp); text-align: start;
+  text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ui-drawer li + li > :is(a, button) { border-top: 1px solid var(--sep); }
+@media (hover: hover) { .ui-drawer li > :is(a, button):hover { background: var(--lens-soft); } }
+.ui-drawer li > :is(a, button):active { background: var(--lens); }
+.ui-drawer li > * > svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
+.ui-drawer [aria-current]:not([aria-current="false"]) { background: var(--lens); color: var(--accent); }
+.ui-drawer [aria-current]:not([aria-current="false"]) > svg { color: inherit; }
+.ui-drawer-n { flex: none; box-sizing: border-box; min-width: 22px; height: 22px; margin-left: auto; padding: 0 var(--sp-2); border-radius: var(--round); background: var(--accent);
+  color: var(--accent-ink); font: 700 var(--fs-label)/22px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+.ui-drawer-end { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: auto; color: var(--faint); font: 400 var(--fs-meta)/1.2 var(--sans);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ui-drawer-end[data-tone="danger"] { --tone: var(--danger); }
+.ui-drawer-end[data-tone="warn"] { --tone: var(--warn); }
+.ui-drawer-end[data-tone="ok"] { --tone: var(--ok); }
+.ui-drawer-end[data-tone="info"] { --tone: var(--info); }
+.ui-drawer-end[data-tone] { color: var(--tone); }
+.ui-drawer-end[data-tone]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+/* In the lens the words take the accent, which holds 4.5:1 there (a status colour need not); the dot keeps its tone. */
+.ui-drawer [aria-current]:not([aria-current="false"]) .ui-drawer-end { color: inherit; }
+.ui-drawer-foot { margin: auto 0 0; padding: var(--sp-4) var(--sp-3) var(--sp-1); color: var(--muted); font: 400 var(--fs-label)/1.35 var(--sans); font-variant-numeric: tabular-nums; }
+/* The sheet: dense glass about 300 px wide, 8 px inside the screen's edges and insets, over the veil, which takes every touch. Only the
+   rows scroll, and only when they overflow; the page under the veil is held still while the drawer is open, because a drag on a list
+   that fits, or a wheel anywhere, went on to scroll it (the review, 2026-12-13). It comes in from the left in --t-enter and leaves
+   quicker, in --t-exit, as the veil darkens and clears; Reduce Motion makes both a fade (Calm, below). */
+@media (max-width: 1099px) {
+  :root:has(.ui-drawer:popover-open) { overflow: hidden; }
+  .ui-drawer { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; overflow: hidden; touch-action: none;
+    transition: background-color var(--t-exit) var(--ease-out), display var(--t-exit) allow-discrete, overlay var(--t-exit) allow-discrete; }
+  .ui-drawer:popover-open { display: block; background-color: var(--veil); transition-duration: var(--t-enter); }
+  .ui-drawer-sheet { position: absolute; left: calc(env(safe-area-inset-left, 0px) + var(--sp-2)); top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
+    bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-2)); width: min(300px, 100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 2 * var(--sp-2));
+    background: var(--glass-dense); box-shadow: var(--glass-shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+    transition: translate var(--t-exit) var(--ease-out), opacity var(--t-exit) var(--ease-out); }
+  .ui-drawer:popover-open .ui-drawer-sheet { transition-duration: var(--t-enter); }
+  .ui-drawer:not(:popover-open) .ui-drawer-sheet { translate: calc(-100% - var(--sp-2) - env(safe-area-inset-left, 0px)) 0; opacity: 0; }
+  @starting-style {
+    .ui-drawer:popover-open { background-color: transparent; }
+    .ui-drawer:popover-open .ui-drawer-sheet { translate: calc(-100% - var(--sp-2) - env(safe-area-inset-left, 0px)) 0; opacity: 0; }
+  }
+}
+/* The rail: the same nav in the page's flow, clear glass, its rows straight on the glass as a sidebar draws them. */
+@media (min-width: 1100px) {
+  .ui-drawer { display: block; position: sticky; inset: auto; top: calc(env(safe-area-inset-top, 0px) + var(--sp-3)); align-self: start; width: auto; height: auto;
+    max-width: none; max-height: none; }
+  .ui-drawer-sheet { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2 * var(--sp-3)); padding: var(--sp-3) var(--sp-2);
+    background: var(--glass-sheen), var(--glass); box-shadow: var(--glass-shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  .ui-drawer-btn { display: none; }
+  .ui-drawer-head { padding: var(--sp-1) var(--sp-3); }
+  .ui-drawer ul { border-radius: 0; overflow: visible; }
+  .ui-drawer li > :is(a, button) { border-radius: var(--r); background: none; font-size: var(--fs-body); }
+  .ui-drawer li + li > :is(a, button) { border-top: 0; }
+}
+
 /* No jump cuts (DESIGN.md, Motion). Three pieces an app takes by class.
 
    1. A view that changes: put .ui-view on the region and make the change inside document.startViewTransition (an app's own move() helper,
@@ -308,7 +477,7 @@
   :root { --ease-press: var(--ease-out); --ease-glide: var(--ease-out); --t-enter: 120ms; --t-exit: 120ms; --t-glide: .01ms; --t-push: 120ms; }
   .ui-aura::before, .ui-aura::after { animation: none; }
   ::view-transition-new(ui-view) { animation-name: ui-fade; }
-  .ui-pop, .ui-rise { scale: none !important; translate: none !important; }
+  .ui-pop, .ui-rise, .ui-drawer-sheet { scale: none !important; translate: none !important; }
   .ui-pop-in, .ui-rise-in, .ui-through-in { animation-name: ui-fade; }
   .ui-switch::after { transition: none; }
 }

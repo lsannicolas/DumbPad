@@ -8,6 +8,7 @@
     <link rel="alternate icon" type="image/png" href="Assets/dumbpad.png">
     <link rel="apple-touch-icon" href="Assets/dumbpad.png">
     <link rel="stylesheet" href="Assets/styles.css">
+    <meta name="theme-color" id="theme-color" content="#ffffff">
     <script>
         (function() { // Initialize theme immediately - Prevents theme flicker
             let theme = JSON.parse(localStorage.getItem('dumbpad_theme')) 
@@ -16,6 +17,7 @@
                 localStorage.setItem('dumbpad_theme', JSON.stringify(theme));
             } 
             document.documentElement.setAttribute('data-theme', theme);
+            document.getElementById('theme-color')?.setAttribute('content', theme === 'dark' ? '#1a1a1a' : '#ffffff');
         })();
     </script>
 </head>
@@ -290,6 +292,7 @@
             const toggleTheme = () => {
                 currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
                 document.documentElement.setAttribute('data-theme', currentTheme);
+                document.getElementById('theme-color')?.setAttribute('content', currentTheme === 'dark' ? '#1a1a1a' : '#ffffff');
                 localStorage.setItem('dumbpad_theme', JSON.stringify(currentTheme));
             };
 

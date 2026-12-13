@@ -1,22 +1,8 @@
-/* Scratch on the home ui-kit (lsannicolas/ui-kit, base.css v0.2.0, vendored as base.css). Loaded after styles.css
+/* Scratch on the home ui-kit (lsannicolas/ui-kit, base.css v0.3.0, vendored as base.css; Scratch's colours are the kit's
+   data-app="scratch" identity, never restated here). Loaded after styles.css
    and preview-styles.css: it points DumbPad's own variables at the kit's tokens, then reshapes the pieces the
-   kit has rules for (glass bar, solid pane, controls, sheets). DumbPad's theme button sets data-theme on <html>,
-   so both palettes are restated here; :root[data-theme] outranks base.css's prefers-color-scheme block. */
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0a0d13; --fg: #e8eef5; --panel: #13161c; --border: #3b3e44; --accent: #ff6f7d; --accent-ink: #0b0b0b;
-  --accent-2: #e8a43c; --danger: #f07a78; --ink: rgb(0 0 0 / .35); --aura-cap: 30%; --aura-cap-b: 20%;
-  --glass-ink: rgb(40 40 44); --glass-a: 58%; --glass-dense-a: 80%; --lens: rgb(255 255 255 / .16); --lens-soft: rgb(255 255 255 / .12);
-  --glass-rim: inset 0 1px 0 rgb(255 255 255 / .30), inset 0 0 0 1px rgb(255 255 255 / .08);
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: #c92a45; --accent-ink: #ffffff;
-  --accent-2: #b06a12; --danger: #b3302e; --ink: rgb(20 26 38 / .16); --aura-cap: 20%; --aura-cap-b: 13%;
-  --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
-  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
-}
+   kit has rules for (glass bar, solid pane, controls, sheets). DumbPad's theme button sets data-theme and
+   data-ui-scheme together on <html>; the kit's data-ui-scheme picks the palette. */
 
 /* DumbPad's names, now the kit's tokens: everything styles.css and preview-styles.css draw follows. */
 :root, :root[data-theme] {
@@ -67,7 +53,7 @@ header {
 .icon-button:hover { background: var(--lens-soft); color: var(--fg); }
 .icon-button:active { scale: .95; }
 .icon-button:focus-visible, #notepad-selector:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#preview-markdown.active { background: var(--lens); color: var(--accent); }
+#preview-markdown.active { background: var(--lens); color: var(--fg); }  /* chosen words in the text colour (the kit's rule: accent fails on the lens) */
 #preview-markdown.active svg, #search-open.active svg { stroke: currentColor; }
 #delete-notepad { color: var(--muted); }
 #delete-notepad:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
@@ -140,7 +126,7 @@ header {
 #search-results { font: 400 var(--fs-body)/1.4 var(--sans); }
 #search-results li { padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r); }
 #search-results li + li { margin-top: 2px; }
-#search-results li:hover, #search-results .selected { padding: var(--sp-2) var(--sp-3); background: var(--lens); color: var(--accent); }
+#search-results li:hover, #search-results .selected { padding: var(--sp-2) var(--sp-3); background: var(--lens); color: var(--fg); }
 #search-results mark { background: var(--accent-soft); color: inherit; border-radius: 3px; }
 
 /* Settings: a grouped list of rows, switches for on/off, a segmented capsule for the preview mode. */
@@ -164,7 +150,7 @@ header {
   position: relative; min-height: 30px; padding: 0 var(--sp-4); border-radius: var(--round); color: var(--muted);
   font: 550 var(--fs-meta)/1 var(--disp); cursor: pointer; justify-content: center;
 }
-.settings-label > div > label:has(input:checked) { background: var(--lens); color: var(--accent); }
+.settings-label > div > label:has(input:checked) { background: var(--lens); color: var(--fg); }
 #settings-modal input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
 /* Toasts: a dense-glass capsule rising from the foot. */
@@ -275,7 +261,7 @@ header {
 .ask-status.is-busy { color: var(--muted); }
 .ask-status.is-error { color: var(--danger); }
 .ask-action {
-  min-height: 28px; padding: 0 var(--sp-3); border: 0; border-radius: var(--round); background: var(--lens-soft); color: var(--accent);
+  min-height: 28px; padding: 0 var(--sp-3); border: 0; border-radius: var(--round); background: var(--lens-soft); color: var(--fg);
   font: 600 var(--fs-meta)/1 var(--disp); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), scale var(--dur-press) var(--ease-press);
 }
 .ask-action:hover { background: var(--lens); }
