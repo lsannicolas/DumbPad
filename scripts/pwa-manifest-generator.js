@@ -39,8 +39,8 @@ function generatePWAManifest(siteTitle) {
       description: "A simple notepad application",
       start_url: "/",
       display: "standalone",
-      background_color: "#ffffff",
-      theme_color: "#000000",
+      background_color: "#0a0d13",
+      theme_color: "#0a0d13",
       icons: [
         {
           src: "dumbpad.png",

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-app="scratch" data-ui-scheme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="Assets/preview-styles.css">
     <link rel="stylesheet" href="Assets/kit.css">
     <link rel="manifest" href="Assets/manifest.json">
+    <meta name="theme-color" id="theme-color" content="#eef1f7">
     <script>
         (function() { // Initialize theme immediately - Prevents theme flicker
             let theme = JSON.parse(localStorage.getItem('dumbpad_theme')) 
@@ -20,6 +21,8 @@
                 localStorage.setItem('dumbpad_theme', JSON.stringify(theme));
             } 
             document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.setAttribute('data-ui-scheme', theme);
+            document.getElementById('theme-color')?.setAttribute('content', theme === 'dark' ? '#0a0d13' : '#eef1f7');
         })();
     </script>
 </head>

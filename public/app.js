@@ -1310,6 +1310,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         themeToggle.addEventListener('click', () => {
             currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
             document.documentElement.setAttribute('data-theme', currentTheme);
+            document.documentElement.setAttribute('data-ui-scheme', currentTheme);
+            document.getElementById('theme-color')?.setAttribute('content', currentTheme === 'dark' ? '#0a0d13' : '#eef1f7');
             previewManager.updateHighlightTheme(currentTheme);
             previewManager.updatePreviewStyles();
             storageManager.save(THEME_KEY, currentTheme);
