@@ -20,6 +20,7 @@ const { TRUST_PROXY, TRUSTED_PROXY_IPS } = require('./config');
 const { getClientIp } = require('./utils/ipExtractor');
 const ipaddr = require('ipaddr.js');
 const ai = require('./scripts/ai');
+const { keepAlive } = require('./scripts/ws-keepalive');
 const HIGHLIGHT_LANGUAGES = process.env.HIGHLIGHT_LANGUAGES
     ? process.env.HIGHLIGHT_LANGUAGES.split(',').map(lang => lang.trim())
     : getHighlightLanguages();
@@ -236,6 +237,7 @@ const wss = new WebSocket.Server({ server, verifyClient: (info, done) => {
         done(false, 403, 'Forbidden'); // reject the connection
     }
 }});
+keepAlive(wss);
 
 // Store all active connections with their user IDs
 const clients = new Map();
