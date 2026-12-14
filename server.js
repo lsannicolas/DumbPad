@@ -20,7 +20,7 @@ const { TRUST_PROXY, TRUSTED_PROXY_IPS } = require('./config');
 const { getClientIp } = require('./utils/ipExtractor');
 const ipaddr = require('ipaddr.js');
 const ai = require('./scripts/ai');
-const { keepAlive } = require('./scripts/ws-keepalive');
+const { createWebSocketServer } = require('./scripts/ws-keepalive');
 const HIGHLIGHT_LANGUAGES = process.env.HIGHLIGHT_LANGUAGES
     ? process.env.HIGHLIGHT_LANGUAGES.split(',').map(lang => lang.trim())
     : getHighlightLanguages();
@@ -227,17 +227,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
     index: false
 }));
 
-// Set up WebSocket server
-const wss = new WebSocket.Server({ server, verifyClient: (info, done) => {
-    const origin = info.req.headers.origin;
-    const isOriginValid = validateOrigin(origin);
-    if (isOriginValid) done(true); // allow the connection
-    else {
-        console.warn("Blocked connection from origin:", {origin});
-        done(false, 403, 'Forbidden'); // reject the connection
-    }
-}});
-keepAlive(wss);
+// Set up WebSocket server on one dedicated path (/ws)
+const wss = createWebSocketServer({ server, validateOrigin });
 
 // Store all active connections with their user IDs
 const clients = new Map();

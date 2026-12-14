@@ -40,7 +40,7 @@ export class CollaborationManager {
     // Initialize WebSocket connection
     setupWebSocket() {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}`;
+        const wsUrl = `${protocol}//${window.location.host}/ws`;
         
         if (this.DEBUG) {
             console.log('Attempting WebSocket connection to:', wsUrl);

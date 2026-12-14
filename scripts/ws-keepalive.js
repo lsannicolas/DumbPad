@@ -1,3 +1,8 @@
+const WebSocket = require('ws');
+
+// One dedicated upgrade path, so a health probe or static path can never open the live-sync socket.
+const WS_PATH = '/ws';
+
 // Ping every open live-sync socket so an idle one is never cut by a proxy's idle timer: Cloudflare
 // closes a WebSocket after about 125 s without a frame, which dropped every open Scratch tab every
 // two minutes. A socket that missed the previous ping is dead (a sleeping phone, a lost network) and
@@ -22,4 +27,22 @@ function keepAlive(wss, intervalMs = 30000) {
     return timer;
 }
 
-module.exports = { keepAlive };
+function createWebSocketServer({ server, validateOrigin = () => true, intervalMs } = {}) {
+    const wss = new WebSocket.Server({
+        server,
+        path: WS_PATH,
+        verifyClient: (info, done) => {
+            const origin = info.req.headers.origin;
+            const isOriginValid = validateOrigin(origin);
+            if (isOriginValid) done(true); // allow the connection
+            else {
+                console.warn('Blocked connection from origin:', { origin });
+                done(false, 403, 'Forbidden'); // reject the connection
+            }
+        },
+    });
+    keepAlive(wss, intervalMs);
+    return wss;
+}
+
+module.exports = { WS_PATH, keepAlive, createWebSocketServer };
