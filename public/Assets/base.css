@@ -57,9 +57,9 @@
   /* A group of rows on a glass sheet, one shade up from it; the veil that dims the page behind a sheet (Odysseus dims with half black). */
   --glass-group: color-mix(in srgb, var(--fg) 6%, transparent); --veil: rgb(0 0 0 / .5);
 
-  /* Light. The glow stops where secondary text still holds 7:1 under both lights at their brightest (DESIGN.md, Light). One lit control
-     per view. */
-  --aura-cap: var(--app-dark-aura-cap, 30%); --aura-cap-b: var(--app-dark-aura-cap-b, 20%);
+  /* Light. Kept subtle at every viewport width (including ultrawide) so secondary text always holds well above 7:1 (DESIGN.md, Light).
+     One lit control per view. */
+  --aura-cap: var(--app-dark-aura-cap, 14%); --aura-cap-b: var(--app-dark-aura-cap-b, 9%);
   --lit: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, var(--hi)), var(--accent));
   --lit-shadow: 0 10px 22px -10px color-mix(in srgb, var(--accent) 60%, transparent);
   /* The tab bar's glass is the system's neutral grey over any app, so it does not follow --panel. */
@@ -78,7 +78,7 @@
     color-scheme: light;
     --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: var(--app-light-accent, #c92a45); --accent-ink: var(--app-light-accent-ink, #ffffff);
     --accent-2: var(--app-light-accent-2, #b06a12); --ok: #1b6f48; --warn: #825b00; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
-    --aura-cap: var(--app-light-aura-cap, 20%); --aura-cap-b: var(--app-light-aura-cap-b, 13%);
+    --aura-cap: var(--app-light-aura-cap, 10%); --aura-cap-b: var(--app-light-aura-cap-b, 6%);
     --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
     --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
     --glass-group: color-mix(in srgb, var(--hi) 80%, transparent); --veil: rgb(20 26 38 / .28); /* on light glass the shade up is lighter, as iOS draws white groups on grey */
@@ -89,7 +89,7 @@
   color-scheme: light;
   --bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: var(--app-light-accent, #c92a45); --accent-ink: var(--app-light-accent-ink, #ffffff);
   --accent-2: var(--app-light-accent-2, #b06a12); --ok: #1b6f48; --warn: #825b00; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
-  --aura-cap: var(--app-light-aura-cap, 20%); --aura-cap-b: var(--app-light-aura-cap-b, 13%);
+  --aura-cap: var(--app-light-aura-cap, 10%); --aura-cap-b: var(--app-light-aura-cap-b, 6%);
   --glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
   --glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
   --glass-group: color-mix(in srgb, var(--hi) 80%, transparent); --veil: rgb(20 26 38 / .28); /* on light glass the shade up is lighter, as iOS draws white groups on grey */
@@ -105,51 +105,51 @@
    proves both for each rule. */
 :root:where([data-app="slate"]) {       /* Slate: violet, gold glow (owner, 2026-12-13: "The gold is fine"). The approved dark #a18bf3 failed the
                                            lens and is lightened to pass it (DESIGN.md, Light). */
-  --app-dark-accent: #c5baff; --app-dark-accent-2: #d2a249; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
-  --app-light-accent: #5528a9; --app-light-accent-2: #946900; --app-light-aura-cap: 17%; --app-light-aura-cap-b: 11%;
+  --app-dark-accent: #c5baff; --app-dark-accent-2: #d2a249; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
+  --app-light-accent: #5528a9; --app-light-accent-2: #946900; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 :root:where([data-app="catalog"]) {     /* Catalog: sky blue, mint glow */
-  --app-dark-accent: #80cbff; --app-dark-accent-2: #42c3a6; --app-dark-aura-cap: 19%; --app-dark-aura-cap-b: 13%;
-  --app-light-accent: #00589a; --app-light-accent-2: #09856e; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+  --app-dark-accent: #80cbff; --app-dark-accent-2: #42c3a6; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
+  --app-light-accent: #00589a; --app-light-accent-2: #09856e; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 :root:where([data-app="ops"]) {         /* Home ops: cyan, amber glow */
-  --app-dark-accent: #59d6dd; --app-dark-accent-2: #d79f4c; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
-  --app-light-accent: #005f67; --app-light-accent-2: #986600; --app-light-aura-cap: 17%; --app-light-aura-cap-b: 11%;
+  --app-dark-accent: #59d6dd; --app-dark-accent-2: #d79f4c; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
+  --app-light-accent: #005f67; --app-light-accent-2: #986600; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 :root:where([data-app="fleet-map"]) {   /* the fleet map: magenta, teal glow; dark only */
-  --app-dark-accent: #ffa9da; --app-dark-accent-2: #2ac3bb; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
+  --app-dark-accent: #ffa9da; --app-dark-accent-2: #2ac3bb; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
 }
 :root:where([data-app="scratch"]) {     /* Scratch: highlighter lime, amber glow */
-  --app-dark-accent: #e5e254; --app-dark-accent-2: #db9d4f; --app-dark-aura-cap: 18%; --app-dark-aura-cap-b: 12%;
-  --app-light-accent: #565a00; --app-light-accent-2: #9d6304; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+  --app-dark-accent: #e5e254; --app-dark-accent-2: #db9d4f; --app-dark-aura-cap: 11%; --app-dark-aura-cap-b: 7%;
+  --app-light-accent: #565a00; --app-light-accent-2: #9d6304; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 :root:where([data-app="stash"]) {       /* Stash: emerald, sky glow (the feed is dark only and puts data-ui-dark on <html>) */
-  --app-dark-accent: #61da92; --app-dark-accent-2: #5cb4ef; --app-dark-aura-cap: 20%; --app-dark-aura-cap-b: 13%;
-  --app-light-accent: #006336; --app-light-accent-2: #1479b0; --app-light-aura-cap: 18%; --app-light-aura-cap-b: 12%;
+  --app-dark-accent: #61da92; --app-dark-accent-2: #5cb4ef; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
+  --app-light-accent: #006336; --app-light-accent-2: #1479b0; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 :root:where([data-app="digest"]) {      /* Digest: amber, rose glow, and its own ground; dark only. Its lighter amber keeps the glow low. */
   --app-dark-bg: oklch(13.2% 0.022 258); --app-dark-fg: oklch(93.5% 0.012 85); --app-dark-panel: oklch(16.4% 0.022 258); --app-dark-border: oklch(27% 0.02 258);
-  --app-dark-accent: oklch(82% 0.095 68); --app-dark-accent-ink: oklch(20% 0.03 62); --app-dark-accent-2: oklch(70% 0.13 18); --app-dark-aura-cap: 14%; --app-dark-aura-cap-b: 10%;
+  --app-dark-accent: oklch(82% 0.095 68); --app-dark-accent-ink: oklch(20% 0.03 62); --app-dark-accent-2: oklch(70% 0.13 18); --app-dark-aura-cap: 10%; --app-dark-aura-cap-b: 7%;
+}
+:root:where([data-app="folio"]) {       /* Folio (books & comics requests): persimmon-copper, verdigris-sage glow */
+  --app-dark-accent: #ffb195; --app-dark-accent-2: #5ec2a6; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
+  --app-light-accent: #943110; --app-light-accent-2: #1b7862; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
 @media (pointer: coarse) { :root { --ctl: 44px; --ctl-band: 5px; } }
 
-/* The ground glow: one fixed layer of two soft lights that drift. Put <div class="ui-aura" aria-hidden="true"></div>
+/* The ground glow: one fixed single bottom horizon, gently breathing. Put <div class="ui-aura" aria-hidden="true"></div>
    first in <body>, give <html> the ground colour and leave <body> without a background, or the body covers it.
-   Only the two lights move, by transform, so the page is never repainted. */
+   A single centered horizon stays calm and balanced from phones to ultrawide instead of splitting wide screens into dual corner blobs. */
 .ui-aura { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-.ui-aura::before, .ui-aura::after { content: ""; position: absolute; width: 130vmax; height: 90vmax; border-radius: 50%; }
+.ui-aura::before, .ui-aura::after { content: ""; position: absolute; inset: 0; }
 .ui-aura::before {
-  left: -45vmax; top: -45vmax;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) var(--aura-cap), transparent), transparent);
-  animation: ui-drift-a 24s ease-in-out infinite alternate;
+  background: radial-gradient(120% 46% at 50% 108%, color-mix(in srgb, var(--accent) var(--aura-cap), transparent), transparent 64%);
+  animation: ui-horizon 24s ease-in-out infinite alternate;
 }
 .ui-aura::after {
-  right: -45vmax; bottom: -45vmax;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent-2) var(--aura-cap-b), transparent), transparent);
-  animation: ui-drift-b 30s ease-in-out infinite alternate;
+  background: radial-gradient(130% 72% at 50% 114%, color-mix(in srgb, var(--accent-2) var(--aura-cap-b), transparent), transparent 76%);
 }
-@keyframes ui-drift-a { to { transform: translate3d(38vmax, 14vmax, 0); } }
-@keyframes ui-drift-b { to { transform: translate3d(-34vmax, -12vmax, 0); } }
+@keyframes ui-horizon { to { opacity: .76; } }
 
 /* Glass and lit surfaces, for markup that can take a class. A stylesheet may use the tokens directly instead. */
 .ui-glass, .ui-glass-dense {

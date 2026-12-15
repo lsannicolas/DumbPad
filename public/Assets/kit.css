@@ -1,4 +1,4 @@
-/* Scratch on the home ui-kit (lsannicolas/ui-kit, base.css v0.3.0, vendored as base.css; Scratch's colours are the kit's
+/* Scratch on the home ui-kit (lsannicolas/ui-kit, base.css v0.5.0, vendored as base.css; Scratch's colours are the kit's
    data-app="scratch" identity, never restated here). Loaded after styles.css
    and preview-styles.css: it points DumbPad's own variables at the kit's tokens, then reshapes the pieces the
    kit has rules for (glass bar, solid pane, controls, sheets). DumbPad's theme button sets data-theme and
