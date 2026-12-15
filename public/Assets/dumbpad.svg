@@ -1,27 +1,56 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Generator: Adobe Illustrator 28.2.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->
-<svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"
-	 viewBox="0 0 512 512" style="enable-background:new 0 0 512 512;" xml:space="preserve">
-<style type="text/css">
-	.st0{opacity:0.2;fill:#BF2E4E;enable-background:new    ;}
-	.st1{fill:#BF2E4E;}
-	.st2{opacity:0.7;fill:#BF2E4E;enable-background:new    ;}
-	.st3{opacity:0.8;fill:#BF2E4E;enable-background:new    ;}
-	.st4{opacity:0.9;fill:#BF2E4E;enable-background:new    ;}
-</style>
-<g>
-	<circle class="st0" cx="256" cy="256" r="232.7"/>
-	<path class="st1" d="M256,512C114.8,512,0,397.2,0,256S114.8,0,256,0s256,114.8,256,256S397.2,512,256,512z M256,46.6
-		c-115.5,0-209.5,94-209.5,209.5s94,209.5,209.5,209.5s209.5-94,209.5-209.5C465.5,140.5,371.5,46.6,256,46.6z"/>
-	<g>
-		<path class="st2" d="M150.8,330.2h120.3c8.4,0,15.1,6.7,15.1,15.1l0,0c0,8.4-6.7,15.1-15.1,15.1H150.8c-8.4,0-15.1-6.7-15.1-15.1
-			l0,0C136,337.2,142.6,330.2,150.8,330.2z"/>
-		<path class="st3" d="M150.8,270.7h180.3c8.4,0,15.1,6.7,15.1,15.1l0,0c0,8.4-6.7,15.1-15.1,15.1H150.8c-8.4,0-15.1-6.7-15.1-15.1
-			l0,0C136,277.4,142.6,270.7,150.8,270.7z"/>
-		<path class="st2" d="M150.8,211.2h150.5c8.4,0,15.1,6.7,15.1,15.1l0,0c0,8.4-6.7,15.1-15.1,15.1H150.8c-8.4,0-15.1-6.7-15.1-15.1
-			l0,0C136,217.8,142.6,211.2,150.8,211.2z"/>
-		<path class="st4" d="M150.8,151.6h210.5c8.4,0,15.1,6.7,15.1,15.1l0,0c0,8.4-6.7,15.1-15.1,15.1H150.8c-8.4,0-15.1-6.7-15.1-15.1
-			l0,0C136,158.6,142.6,151.6,150.8,151.6z"/>
-	</g>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Scratch">
+  <!-- Scratch: a dark slate tile bathed in highlighter-lime and amber auras, holding a dark note sheet with a warm amber
+       folded corner, chalk lines, and one bold highlighter-lime swipe lifted across the main line. -->
+  <defs>
+    <!-- continuous (iOS-like) corner: radius 90, smoothing 0.6 -->
+    <clipPath id="tile"><path d="M368 0C418.4 0 443.6 0 462.9 9.8A90 90 0 0 1 502.2 49.1C512 68.4 512 93.6 512 144V368C512 418.4 512 443.6 502.2 462.9A90 90 0 0 1 462.9 502.2C443.6 512 418.4 512 368 512H144C93.6 512 68.4 512 49.1 502.2A90 90 0 0 1 9.8 462.9C0 443.6 0 418.4 0 368V144C0 93.6 0 68.4 9.8 49.1A90 90 0 0 1 49.1 9.8C68.4 0 93.6 0 144 0Z"/></clipPath>
+    <radialGradient id="aura-lime" cx="96" cy="72" r="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e5e254" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#e5e254" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aura-amber" cx="456" cy="472" r="364" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#db9d4f" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#db9d4f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2738"/>
+      <stop offset="1" stop-color="#141a26"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0be73"/>
+      <stop offset="1" stop-color="#c98537"/>
+    </linearGradient>
+    <radialGradient id="swipe-glow">
+      <stop offset="0" stop-color="#e5e254" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#e5e254" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="swipe" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f27a"/>
+      <stop offset="58%" stop-color="#e5e254"/>
+      <stop offset="100%" stop-color="#dbb948"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="#0a0d13"/>
+    <rect width="512" height="512" fill="url(#aura-lime)"/>
+    <rect width="512" height="512" fill="url(#aura-amber)"/>
+    <!-- note sheet with folded top-right corner -->
+    <path d="M148 82H316L404 170V390A40 40 0 0 1 364 430H148A40 40 0 0 1 108 390V122A40 40 0 0 1 148 82Z" fill="url(#sheet)" stroke="#e8eef5" stroke-opacity=".22" stroke-width="3.5"/>
+    <path d="M316 82V148A22 22 0 0 0 338 170H404Z" fill="url(#fold)"/>
+    <!-- highlighter glow cast onto the sheet -->
+    <ellipse transform="translate(256 244) rotate(-4)" rx="200" ry="86" fill="url(#swipe-glow)"/>
+    <!-- quiet chalk note strokes -->
+    <g fill="#e8eef5">
+      <rect x="148" y="136" width="128" height="24" rx="12" fill-opacity=".68"/>
+      <rect x="148" y="310" width="212" height="24" rx="12" fill-opacity=".56"/>
+      <rect x="148" y="358" width="136" height="24" rx="12" fill-opacity=".34"/>
+    </g>
+    <!-- lifted highlighter-lime swipe across the main line -->
+    <g transform="translate(256 238) rotate(-4)">
+      <rect x="-176" y="-37" width="352" height="74" rx="22" fill="url(#swipe)"/>
+      <path d="M-150 -34.5H150" stroke="#fff" stroke-opacity=".55" stroke-width="4" stroke-linecap="round"/>
+      <rect x="-134" y="-11" width="184" height="22" rx="11" fill="#0a0d13" opacity=".66"/>
+      <rect x="68" y="-11" width="66" height="22" rx="11" fill="#0a0d13" opacity=".36"/>
+    </g>
+  </g>
 </svg>
