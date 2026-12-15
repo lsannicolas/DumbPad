@@ -27,18 +27,25 @@ function keepAlive(wss, intervalMs = 30000) {
     return timer;
 }
 
-function createWebSocketServer({ server, validateOrigin = () => true, intervalMs } = {}) {
+function createWebSocketServer({ server, validateOrigin = () => true, authorizeClient = null, intervalMs } = {}) {
     const wss = new WebSocket.Server({
         server,
         path: WS_PATH,
         verifyClient: (info, done) => {
             const origin = info.req.headers.origin;
             const isOriginValid = validateOrigin(origin);
-            if (isOriginValid) done(true); // allow the connection
-            else {
+            if (!isOriginValid) {
                 console.warn('Blocked connection from origin:', { origin });
-                done(false, 403, 'Forbidden'); // reject the connection
+                return done(false, 403, 'Forbidden');
             }
+            if (typeof authorizeClient === 'function') {
+                const auth = authorizeClient(info.req);
+                if (!auth || !auth.ok) {
+                    return done(false, (auth && auth.status) || 401, (auth && auth.message) || 'Unauthorized');
+                }
+                info.req.dumbpadUserKey = auth.userKey || null;
+            }
+            done(true);
         },
     });
     keepAlive(wss, intervalMs);
