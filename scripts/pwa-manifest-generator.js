@@ -36,21 +36,31 @@ function generatePWAManifest(siteTitle) {
   const pwaManifest = {
     name: siteTitle,
       short_name: siteTitle,
+      id: "/",
       description: "A simple notepad application",
       start_url: "/",
+      scope: "/",
       display: "standalone",
       background_color: "#0a0d13",
       theme_color: "#0a0d13",
       icons: [
         {
-          src: "dumbpad.png",
+          src: "dumbpad.svg",
+          type: "image/svg+xml",
+          sizes: "any",
+          purpose: "any"
+        },
+        {
+          src: "icon-192.png",
           type: "image/png",
-          sizes: "192x192"
+          sizes: "192x192",
+          purpose: "any"
         },
         {
           src: "dumbpad.png",
           type: "image/png",
-          sizes: "512x512"
+          sizes: "512x512",
+          purpose: "any"
         }
       ],
       orientation: "any"
