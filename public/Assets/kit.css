@@ -176,6 +176,16 @@ header {
   .notepad-controls-wrapper { gap: var(--sp-1); }
   .editor-container, .preview-container { max-height: none; }
 }
+/* One line: the note's name gives way first, so no button is pushed past the edge of the bar. */
+@media (min-width: 701px) {
+  .header-right, .notepad-controls-wrapper, #new-notepad, #save-status { flex: none; }
+  .notepad-controls, .select-wrapper { min-width: 0; }
+  #notepad-selector { min-width: 0; }
+}
+/* Too narrow for the title as well (a phone on its side, a small iPad upright): it is the tab's name, so it goes. */
+@media (min-width: 701px) and (max-width: 900px) {
+  #header-title { display: none; }
+}
 /* A phone: two lines. The note picker and the app buttons on top (the title is the tab's name, so it goes), the note's
    tools under them; five 44 px tools and the picker do not fit on one 390 px line. */
 @media (max-width: 700px) {
@@ -205,6 +215,13 @@ header {
   #editor, #preview-pane { padding: var(--sp-4); }
   #editor { padding: var(--sp-4); font-size: 16px; }
 }
+/* The narrowest screens: Copy link joins the second line, so the note's name has room on the first. */
+@media (max-width: 500px) {
+  .header-right, .notepad-controls-wrapper { display: contents; }
+  #search-open, #settings-button, #theme-toggle { order: 1; }
+  #new-notepad, .notepad-controls-wrapper > * { order: 3; }
+  #copy-link { order: 4; }
+}
 
 /* Split view: the handle is the gap, and the two panes may shrink to make room for it. */
 .editor-preview-wrapper.split-view { gap: 0; }
@@ -224,8 +241,10 @@ header {
 /* Ask: a floating bar at the foot of the page, dense glass because it floats over the note's text. Answers open
    in a sheet that rises above it. */
 .ask {
-  position: absolute; z-index: 15; left: 0; right: 0; bottom: var(--sp-4); width: min(720px, calc(100% - 2 * var(--sp-6)));
-  margin-inline: auto; display: flex; flex-direction: column; gap: var(--sp-2); pointer-events: none;
+  /* Clear of the home strip and the camera's side, like the note above it. */
+  --l: env(safe-area-inset-left, 0px); --r: calc(env(safe-area-inset-right, 0px) + var(--island, 0px));
+  position: absolute; z-index: 15; left: var(--l); right: var(--r); bottom: max(var(--sp-4), env(safe-area-inset-bottom, 0px));
+  width: min(720px, calc(100% - var(--l) - var(--r) - 2 * var(--sp-6))); margin-inline: auto; display: flex; flex-direction: column; gap: var(--sp-2); pointer-events: none;
 }
 .ask[hidden] { display: none; }
 .ask > * { pointer-events: auto; }
@@ -270,7 +289,7 @@ header {
 /* Scroll past the end: room under the last line, so it can be scrolled up to the middle of the screen or higher
    (and clear of the Ask bar). Toasts sit above the bar. */
 #editor, #preview-pane { padding-bottom: max(96px, calc(var(--vvh, 100dvh) * .6)) !important; }
-body.has-ask .toast-container { bottom: 88px; }
+body.has-ask .toast-container { bottom: calc(72px + max(var(--sp-4), env(safe-area-inset-bottom, 0px))); }
 
 @media (pointer: coarse) {
   .ask-action { min-height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
@@ -279,5 +298,12 @@ body.has-ask .toast-container { bottom: 88px; }
   .ask-send { width: var(--ctl); height: var(--ctl); border: var(--ctl-band) solid transparent; background-clip: padding-box; }
 }
 @media (max-width: 700px) {
-  .ask { bottom: var(--sp-2); width: calc(100% - 2 * var(--sp-2)); }
+  .ask { bottom: max(var(--sp-2), env(safe-area-inset-bottom, 0px)); width: calc(100% - var(--l) - var(--r) - 2 * var(--sp-2)); }
 }
+/* iPhone Duo folded on its side: the island reaches further in than the clock's column at the foot. An inset wider
+   than an iPhone's own tells the two apart. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ask { --island: clamp(0px, (env(safe-area-inset-right, 0px) - 70px) * 1000, 44px); }
+}
+/* With the keyboard up the home strip is under it, so the bar needs no room for it. */
+.keyboard-up .ask { bottom: var(--sp-2); }
