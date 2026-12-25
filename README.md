@@ -97,7 +97,7 @@ services:
       BASE_URL: ${DUMBPAD_BASE_URL:-http://localhost:3000} # Use ALLOWED_ORIGINS below to restrict cors to specific origins
       # (OPTIONAL)
       # Usage: Comma-separated list of urls: http://localhost:port,http://internalip:port,https://base.proxy.tld,https://authprovider.domain.tld
-      # ALLOWED_ORIGINS: ${DUMBPAD_ALLOWED_ORIGINS:-http://localhost:3000} # Comment out to allow all origins (*)
+      # ALLOWED_ORIGINS: ${DUMBPAD_ALLOWED_ORIGINS:-http://localhost:3000} # Leave out to allow BASE_URL only; * allows every site
       # LOCKOUT_TIME: ${DUMBPAD_LOCK_TIME:-15} # Customize pin lockout time (if empty, defaults to 15 in minutes)
       # MAX_ATTEMPTS: ${DUMBPAD_MAX_ATTEMPTS:-5} # Customize pin max attempts (if empty, defaults to 5)
       # COOKIE_MAX_AGE: ${DUMBPAD_COOKIE_MAX_AGE:-24} # Customize maximum age of cookies primarily used for pin verification (default 24) in hours
@@ -286,7 +286,7 @@ Running containers as non-root users is a security best practice that:
 | DUMBPAD_PIN             | PIN protection (4-10 digits)                                 | None                  | No       |
 | SITE_TITLE              | Site title displayed in header                               | DumbPad               | No       |
 | NODE_ENV                | Node environment mode (development or production)            | production            | No       |
-| ALLOWED_ORIGINS         | Allowed CORS origins (`*` for all or comma-separated list)   | \*                    | No       |
+| ALLOWED_ORIGINS         | Websites, besides BASE_URL, whose pages may save and follow live typing (comma-separated, or `*` for all) | BASE_URL only | No       |
 | LOCKOUT_TIME            | Lockout time after max PIN attempts (in minutes)             | 15                    | No       |
 | MAX_ATTEMPTS            | Maximum PIN entry attempts before lockout                    | 5                     | No       |
 | COOKIE_MAX_AGE          | Maximum age of authentication cookies (in hours)             | 24                    | No       |

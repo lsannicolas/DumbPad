@@ -154,6 +154,7 @@ const corsOptions = getCorsOptions(BASE_URL);
 
 // Middleware setup
 app.use(cors(corsOptions));
+app.use(originValidationMiddleware);
 // A pad may be a few megabytes; everything else keeps the 100 KB default (the first parser to read a body wins).
 app.use(['/api/notes', '/api/notepads'], express.json({ limit: '5mb' }));
 app.use(express.json());
@@ -479,8 +480,8 @@ function secureCompare(a, b) {
     }
 }
 
-// Main app route with PIN & CORS check
-app.get('/', originValidationMiddleware, (req, res) => {
+// Main app route with PIN check
+app.get('/', (req, res) => {
     const pin = process.env.DUMBPAD_PIN;
     
     // Skip PIN if not configured

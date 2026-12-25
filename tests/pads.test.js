@@ -230,3 +230,31 @@ test('live updates ask for the PIN when there is one', async (t) => {
     await assert.rejects(socket({ headers: { Cookie: 'dumbpad_auth=1234' } }), /401/);
     await socket({ headers: { Cookie: 'theme=dark; dumbpad_auth=4321' } });
 });
+
+test('only pages of its own addresses may save or follow live typing; scripts, links and the health check still work', async (t) => {
+    const mine = 'https://scratch.example', second = 'https://scratch.second', evil = 'https://evil.example';
+    for (const [ALLOWED_ORIGINS, allowed, refused] of [
+        [`${mine}, ${second}/, not a website`, [mine, second], [evil, 'null', `${mine}.evil.example`, 'http://scratch.example']],
+        ['', [mine], [second, evil, 'null']],
+    ]) {
+        const { ask, socket, pads, log } = await start(t, undefined, { ALLOWED_ORIGINS, BASE_URL: `${mine}/`, NODE_ENV: 'production' });
+        const save = (Origin) => ask('POST', NOTE, { content: `from ${Origin}` }, Origin && { Origin });
+        for (const Origin of refused) {
+            await assert.rejects(socket({ headers: { Origin } }), /403/, Origin);
+            for (const [method, url] of [['POST', NOTE], ['POST', '/api/notepads'], ['PUT', '/api/notepads/1790000000001'], ['DELETE', '/api/notepads/1790000000001']]) {
+                assert.strictEqual((await ask(method, url, { content: 'x', name: 'x' }, { Origin })).status, 403, `${method} ${Origin}`);
+            }
+        }
+        // A form on another website needs no permission from the browser to be sent
+        assert.strictEqual((await ask('POST', '/api/notepads', undefined, { Origin: evil, 'Content-Type': 'application/x-www-form-urlencoded' })).status, 403);
+        assert.deepStrictEqual([(await pads()).length, (await ask('GET', NOTE)).data.content], [3, 'Recipes text']);
+        for (const Origin of [...allowed, undefined]) {
+            await socket(Origin && { headers: { Origin } });
+            assert.strictEqual((await save(Origin)).status, 200, String(Origin));
+        }
+        // The health check opens the page by its loopback address; a link on another website names that one as the referrer
+        for (const headers of [{}, { Referer: `${evil}/` }]) assert.strictEqual((await ask('GET', '/', undefined, headers)).status, 200);
+        assert.strictEqual(/ALLOWED_ORIGINS is not set: only pages from https:\/\/scratch\.example /.test(log()), !ALLOWED_ORIGINS);
+        assert.strictEqual(/Ignoring an address that is not a website.*: not a website/.test(log()), !!ALLOWED_ORIGINS);
+    }
+});

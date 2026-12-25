@@ -91,7 +91,7 @@
 
 # Scripts (`scripts/`)
 - This directory contains helper scripts for development and build-related tasks.
-  - `cors.js`: A simple script to enable CORS, likely for development purposes.
+  - `cors.js`: Which websites' pages may save and follow live typing (`BASE_URL`, `ALLOWED_ORIGINS`).
   - `generate-png.js`: A script to generate PNG images from the SVG logo.
   - `pwa-manifest-generator.js`: A script that generates the `manifest.json` file required for PWA functionality.
 
