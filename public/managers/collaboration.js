@@ -1,8 +1,6 @@
-import { marked } from '/js/marked/marked.esm.js';
-
 export class CollaborationManager {
-    constructor({ userId, userColor, currentNotepadId, operationsManager, editor, onNotepadChange, onUserDisconnect, onCursorUpdate,
-            settingsManager, toaster, confirmationManager, saveNotes, renameNotepad, addCopyLangButtonsToCodeBlocks
+    constructor({ userId, userColor, currentNotepadId, operationsManager, editor, onNotepadChange, onPadSaved, onPadDeleted, onRemoteText,
+            onUserDisconnect, onCursorUpdate, settingsManager, toaster
         })
     {
         this.userId = userId;
@@ -11,16 +9,14 @@ export class CollaborationManager {
         this.operationsManager = operationsManager;
         this.editor = editor;
         this.onNotepadChange = onNotepadChange;
+        this.onPadSaved = onPadSaved;
+        this.onPadDeleted = onPadDeleted;
+        this.onRemoteText = onRemoteText;
         this.onUserDisconnect = onUserDisconnect;
         this.onCursorUpdate = onCursorUpdate;
-        this.previewPane = document.getElementById('preview-pane');
         this.settingsManager = settingsManager;
         this.toaster = toaster;
         this.wsCount = 1;
-        this.confirmationManager = confirmationManager;
-        this.saveNotes = saveNotes;
-        this.renameNotepad = renameNotepad;
-        this.addCopyLangButtonsToCodeBlocks = addCopyLangButtonsToCodeBlocks;
 
         this.ws = null;
         this.isReceivingUpdate = false;
@@ -71,6 +67,9 @@ export class CollaborationManager {
 
             // Send any queued messages
             this.debounceSendQueue();
+
+            // Changes made while the socket was down were not heard here.
+            if (this.currentNotepadId) this.onPadSaved(this.currentNotepadId);
         };
         
         this.ws.onerror = (error) => {
@@ -121,16 +120,15 @@ export class CollaborationManager {
             else if (data.type === 'operation' && data.notepadId === this.currentNotepadId) {
                 this.handleRemoteOperation(data);
             }
-            else if (data.type === 'notepad_rename') {
-                // Handle remote notepad rename
-                this.handleNotepadRename(data);
+            else if (data.type === 'update') {
+                this.onPadSaved(data.notepadId);
             }
-            else if (data.type === 'notepad_change') {
+            else if (data.type === 'notepad_rename' || data.type === 'notepad_change') {
                 this.onNotepadChange();
             }
             else if (data.type === 'notepad_delete') {
                 // notify other users on the same notepad of the deletion
-                this.handleConfirmDeleteNotepad(data);
+                this.onPadDeleted(data.notepadId);
             }
             else if (data.type === 'notify_delete_revert') {
                 const message = `${data.notepadName} delete has been reverted by a remote user`;
@@ -215,14 +213,6 @@ export class CollaborationManager {
             // Apply the operation
             this.editor.value = this.operationsManager.applyOperation(operation, this.editor.value);
             
-            // Update the preview pane in markdown
-            this.previewPane.innerHTML = marked.parse(this.editor.value);
-            
-            // Add copy buttons to code blocks if callback is available
-            if (this.addCopyLangButtonsToCodeBlocks) {
-                this.addCopyLangButtonsToCodeBlocks();
-            }
-
             // Adjust cursor position based on operation type and position
             let newPos = currentPos;
             let newEnd = currentEnd;
@@ -245,12 +235,13 @@ export class CollaborationManager {
             this.editor.setSelectionRange(newPos, newEnd);
             
             this.isReceivingUpdate = false;
+            this.onRemoteText();
             this.updateLocalCursor();
         }
     }
 
-    // Send an operation to the server
-    sendOperation(operation) {
+    // Send an operation to the server. A retry goes out for the pad it was typed in, not the one open by then.
+    sendOperation(operation, notepadId = this.currentNotepadId) {
         if (this.ws && this.ws.readyState === WebSocket.OPEN && !this.isReceivingUpdate) {
             if (this.DEBUG) {
                 console.log('Sending operation:', operation);
@@ -259,7 +250,7 @@ export class CollaborationManager {
             this.ws.send(JSON.stringify({
                 type: 'operation',
                 operation,
-                notepadId: this.currentNotepadId,
+                notepadId,
                 userId: this.userId
             }));
 
@@ -269,7 +260,7 @@ export class CollaborationManager {
                     if (this.DEBUG) {
                         console.log('Operation not acknowledged, retrying:', operation.id);
                     }
-                    this.sendOperation(operation);
+                    this.sendOperation(operation, notepadId);
                 }
             }, 3000); // Retry after 3 seconds
 
@@ -283,7 +274,7 @@ export class CollaborationManager {
         clearTimeout(this.cursorUpdateTimeout);
         this.cursorUpdateTimeout = setTimeout(() => {
             const now = Date.now();
-            if (now - this.lastCursorUpdate < this.CURSOR_UPDATE_INTERVAL) return;
+            if (now - this.lastCursorUpdate < this.CURSOR_UPDATE_INTERVAL || !this.currentNotepadId) return;
             
             this.lastCursorUpdate = now;
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -311,60 +302,16 @@ export class CollaborationManager {
         clearTimeout(this.cursorUpdateTimeout);
     }
 
-    // Handle remote notepad rename
-    handleNotepadRename(data) {
-        const option = document.querySelector(`#notepad-selector option[value="${data.notepadId}"]`);
-        if (option) {
-            option.textContent = data.newName;
-        } else {
-            // If we can't find the option, refresh the entire list
-            this.onNotepadChange();
-        }
+    // Tell the other pages something, if the line is open.
+    tell(message) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
     }
 
-    async handleConfirmDeleteNotepad(data) {
-        if (data.notepadId && data.notepadId === this.currentNotepadId) {
-            const message = `${data.notepadName} has been deleted by a remote user.\n\nConfirm to accept or cancel to reject.`;
-            const confirmed = await this.confirmationManager.show(
-                message,
-                [ // onConfirm
-                    this.onNotepadChange, 
-                    () => this.toaster.show(`${data.notepadName} deleted`)
-                ],
-                [ // onCancel
-                    () => this.saveNotes(this.editor.value, true, false),
-                    this.onNotepadChange,
-                    () => this.renameNotepad(data.notepadName, false),
-                    this.onNotepadChange,
-                    () => this.toaster.show('Notepad delete reverted'),
-                ]);
-            
-            if (!confirmed) {
-                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                    try {
-                        this.ws.send(JSON.stringify({
-                            type: 'notify_delete_revert',
-                            notepadId: data.notepadId,
-                            notepadName: data.notepadName,
-                            userId: this.userId
-                        }));
-                    } catch (error) {
-                        console.error('Error sending WebSocket message:', error);
-                    }
-                }
-                else { 
-                    // queue message to notify remote users of the delete revert
-                    // called in this.ws.onopen
-                    this.messageQueue.push({
-                        type: 'notify_delete_revert',
-                        notepadId: data.notepadId,
-                        notepadName: data.notepadName,
-                        userId: this.userId
-                    });
-                }
-            }
-        } 
-        else this.onNotepadChange();
+    // Tell remote users that a pad they deleted was kept here.
+    tellDeleteReverted(notepadId, notepadName) {
+        this.messageQueue.push({ type: 'notify_delete_revert', notepadId, notepadName, userId: this.userId });
+        // Queued while the socket is down: this.ws.onopen sends it
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) this.debounceSendQueue();
     }
 
     toastRemoteConnection(isConnect, data) {

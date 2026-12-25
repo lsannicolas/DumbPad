@@ -8,6 +8,7 @@ import SettingsManager from './managers/settings.js'
 import ConfirmationManager from './managers/confirmation.js';
 import { PreviewManager } from './managers/preview.js';
 import { AskManager } from './managers/ask.js';
+import { PadSaver, newPadId } from './managers/pad-saver.js';
 import { marked } from '/js/marked/marked.esm.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -50,14 +51,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const saveStatus = document.getElementById('save-status');
     const settingsEnableRemoteConnectionMessages = document.getElementById('settings-remote-connection-messages');
 
-    let saveTimeout;
-    let saveRetryDelay = 0;
-    let lastSaveTime = Date.now();
-    const SAVE_INTERVAL = 2000;
-    let currentNotepadId = 'default';
+    let currentNotepadId = null; // The pad whose text is in the editor; null while there is none, and the editor is locked
+    let currentNotepadName = '';
+    let selectTurn = 0; // Counts pad changes, so a slow pad that was asked for earlier does not come up late
     let previousEditorValue = editor.value;
     let currentNotepads = []; // Global array to hold current notepads list
-    let isInitialLoad = true; // Track if this is the initial page load
     let isHandlingTabOperation = false; // Flag to prevent input event interference with tab operations
 
     // Initialize managers
@@ -98,18 +96,61 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentNotepadId,
         operationsManager,
         editor,
-        onNotepadChange: loadNotepads,
+        onNotepadChange: refreshList,
+        onPadSaved: (id) => { if (id === currentNotepadId) refreshPad(); },
+        onPadDeleted: (id) => { if (id === currentNotepadId) currentPadGone(); else refreshList(); },
+        onRemoteText: () => {
+            previousEditorValue = editor.value;
+            padSaver.heard(currentNotepadId, currentNotepadName, editor.value);
+            previewManager.updatePreviewIfActive(editor.value);
+        },
         onUserDisconnect: (disconnectedUserId) => cursorManager.handleUserDisconnection(disconnectedUserId),
         onCursorUpdate: (remoteUserId, position, color) => cursorManager.updateCursorPosition(remoteUserId, position, color),
         settingsManager,
-        toaster,
-        confirmationManager,
-        saveNotes,
-        renameNotepad,
-        addCopyLangButtonsToCodeBlocks: () => previewManager.addCopyLangButtonsToCodeBlocks()
+        toaster
     });
     collaborationManager.DEBUG = DEBUG;
     collaborationManager.setupWebSocket(); // Initialize WebSocket connection immediately
+
+    // Saving (managers/pad-saver.js): each pad's words, whichever pad is on screen.
+    let padStorage = null;
+    try { padStorage = window.localStorage; } catch { /* blocked: drafts then last as long as the page */ }
+    const padSaver = new PadSaver({
+        ask,
+        storage: padStorage,
+        page: userId,
+        on: {
+            state: showSaveState,
+            text: (id, text) => { if (id === currentNotepadId) setEditorText(text); },
+            busy: (id) => id === currentNotepadId && collaborationManager.isReceivingUpdate,
+            saved: (id) => collaborationManager.tell({ type: 'update', notepadId: id }),
+            failed: ({ id, name }, tooLong) => {
+                const here = id === currentNotepadId;
+                const message = tooLong ? `${here ? 'This pad' : `"${name}"`} is too long to save. Move part of it to another pad.`
+                    : here ? 'Not saved: check your connection' : `"${name}" is not saved yet. It is kept here and sent when the connection is back.`;
+                toaster.show(message, 'error', false, here && !tooLong ? 4000 : 8000);
+            },
+            joined: ({ name }) => toaster.show(`"${name}" was also changed on another device. Both changes are kept.`, 'success', false, 6000),
+            gone: ({ name }) => askToKeep(name),
+            left: (id) => { if (id === currentNotepadId) openAnotherPad(); },
+            moved: async (from, pad, { why, was }) => {
+                const here = from === currentNotepadId;
+                if (here) {
+                    // The same words stay in the editor; from here on they are the new pad's.
+                    currentNotepadId = collaborationManager.currentNotepadId = pad.id;
+                    currentNotepadName = pad.name;
+                    saveUndoStack(undoStack);
+                    saveRedoStack(redoStack);
+                    updateUrlWithNotepad(pad.name);
+                }
+                toaster.show(why === 'gone' ? `Your words are now in "${pad.name}".`
+                    : `${here ? 'This pad' : `"${was}"`} was also changed on another device. Your version is now in "${pad.name}".`, 'success', false, 8000);
+                if (why === 'gone') collaborationManager.tellDeleteReverted(from, was);
+                else collaborationManager.tell({ type: 'notepad_change' });
+                await refreshList();
+            },
+        },
+    });
 
     // Ask (managers/ask.js). Its text goes in through the editor's own input path, so collaborators, undo and
     // autosave see it like typing.
@@ -121,9 +162,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             content: editor.value,
             name: currentNotepads.find((n) => n.id === currentNotepadId)?.name || 'Untitled',
         }),
-        addToNote: (text) => appendToEditor(text),
-        setNote: (text) => replaceEditor(text),
+        addToNote: (text) => { needPad(); appendToEditor(text); },
+        setNote: (text) => { needPad(); replaceEditor(text); },
     });
+    function needPad() {
+        if (!currentNotepadId) throw new Error('No pad is open, so nothing was written');
+    }
 
     function appendToEditor(text) {
         const current = editor.value;
@@ -217,6 +261,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     };
 
+    // One request about pads. Answers { status, data } and never throws; status is 0 when no answer came back.
+    async function ask(method, url, body) {
+        const text = body && JSON.stringify(body);
+        try {
+            const response = await fetchWithPin(url, {
+                method,
+                ...(text && { headers: { 'Content-Type': 'application/json' }, body: text }),
+                signal: AbortSignal.timeout?.(30000 + Math.round((text?.length || 0) / 20)), // A long pad takes a while on a slow line
+            });
+            return { status: response.status, data: await response.json().catch(() => null) };
+        } catch (err) {
+            console.warn(`${method} ${url} got no answer:`, err);
+            return { status: 0, data: null };
+        }
+    }
+
+    // A button whose work takes a moment does nothing more until that is done, nor for the second tap of a double tap.
+    function oneAtATime(work, atLeast = 0) {
+        let busy = false;
+        return async (...args) => {
+            if (busy) return undefined;
+            busy = true;
+            const since = Date.now();
+            try { return await work(...args); }
+            finally { setTimeout(() => { busy = false; }, Math.max(0, since + atLeast - Date.now())); }
+        };
+    }
+
     // Copy current notepad link to clipboard
     async function copyCurrentNotepadLink() {
         try {
@@ -254,10 +326,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Handle query parameter selection on initial page load
     function handleQueryParameterSelection(notepadsList, defaultNotepadId) {
-        if (!isInitialLoad) {
-            return defaultNotepadId; // Return default if not initial load
-        }
-
         const urlParams = new URLSearchParams(window.location.search);
         const requestedId = urlParams.get('id');
         
@@ -278,51 +346,98 @@ document.addEventListener('DOMContentLoaded', async () => {
         return defaultNotepadId; // Return default if no query param or not found
     }
 
-    // Load notepads list
-    async function loadNotepads() {
-        try {
-            const response = await fetchWithPin('/api/notepads');
-            const data = await response.json();
-            
-            // Store notepads list globally for navigation and lookup
-            currentNotepads = data.notepads_list;
+    // Read the list of pads again. Never changes which pad is open; answers the server's data, or null when it failed.
+    async function refreshList() {
+        const { status, data } = await ask('GET', '/api/notepads');
+        if (status !== 200 || !Array.isArray(data?.notepads_list)) return null;
+        showList(data.notepads_list);
+        // Gone while this page did not hear of it.
+        if (currentNotepadId && !currentNotepads.some(np => np.id === currentNotepadId)) currentPadGone();
+        return data;
+    }
 
-            // Handle query parameter selection (only on initial page load)
-            const selectedNotepadId = handleQueryParameterSelection(data.notepads_list, data['note_history']);
-            
-            currentNotepadId = selectedNotepadId;
-            // Fill the selector first: selectNotepad picks its option, and the note can take a moment to load.
-            notepadSelector.innerHTML = data.notepads_list
-                .map(pad => `<option value="${pad.id}"${pad.id === currentNotepadId ? ' selected' : ''}>${pad.name}</option>`)
-                .join('');
-            if (collaborationManager) {
-                const currentNotepadExists = data.notepads_list.some(np => np.id === currentNotepadId);
-                if (currentNotepadExists) await selectNotepad(currentNotepadId);
-                else currentNotepadId = await selectNextNotepad(false);
-            }
-        } catch (err) {
-            console.error('Error loading notepads:', err);
-            return [];
-        }
-    };
+    function showList(notepadsList) {
+        currentNotepads = notepadsList;
+        currentNotepadName = currentNotepads.find(np => np.id === currentNotepadId)?.name ?? currentNotepadName;
+        notepadSelector.replaceChildren(...currentNotepads.map(pad => new Option(pad.name, pad.id)));
+        if (currentNotepadId) notepadSelector.value = currentNotepadId;
+    }
 
-    // Load notes
-    async function loadNotes(notepadId) {
-        try {
-            const response = await fetchWithPin(`/api/notes/${notepadId}`);
-            const data = await response.json();
-            previousEditorValue = data.content;
-            editor.value = data.content;
-            setSaveState('saved');
-            
-            if (previewManager.getPreviewMode()) {
-                // Update preview if in preview mode
-                await previewManager.renderMarkdownPreview(data.content);
+    // Open the first pad, and keep trying: without one there is nowhere for words to go.
+    let startTimer, wantedNotepadId, startFailed = false;
+    const startPads = oneAtATime(async () => {
+        clearTimeout(startTimer);
+        const data = await refreshList();
+        if (data) {
+            wantedNotepadId ??= handleQueryParameterSelection(currentNotepads, data['note_history']);
+            const pad = currentNotepads.find(np => np.id === wantedNotepadId) || currentNotepads.at(-1);
+            if (pad) {
+                notepadSelector.value = pad.id;
+                await selectNotepad(pad.id, { quiet: startFailed });
             }
-        } catch (err) {
-            console.error('Error loading notes:', err);
         }
-    };
+        if (currentNotepadId) { startFailed = false; return; }
+        if (!data && !startFailed) toaster.show('Could not load your pads. Check your connection.', 'error', false, 6000);
+        startFailed = true;
+        notepadSelector.selectedIndex = -1; // So that any pad can be picked meanwhile
+        showSaveState();
+        startTimer = setTimeout(startPads, 5000);
+    });
+
+    // The pad on screen was deleted or given up: open another one, or none.
+    async function openAnotherPad() {
+        currentNotepadId = collaborationManager.currentNotepadId = null;
+        editor.readOnly = true;
+        setEditorText('');
+        wantedNotepadId = '';
+        await startPads();
+    }
+
+    // The pad on screen was deleted on another device.
+    async function currentPadGone() {
+        const id = currentNotepadId, name = currentNotepadName;
+        if (!id || padSaver.keeping(id)) return;
+        if (await askToKeep(name)) {
+            await padSaver.keep(id, name, editor.value);
+        } else {
+            padSaver.forget(id);
+            await openAnotherPad();
+        }
+    }
+    function askToKeep(name) {
+        return confirmationManager.show(`"${name}" has been deleted on another device.\n\nKeep the words you have here in a new pad?`);
+    }
+
+    // The pad on screen may have changed elsewhere (this page slept, or another one saved): show the newer text,
+    // unless words typed here are still on their way.
+    async function refreshPad() {
+        const id = currentNotepadId, shown = editor.value;
+        if (!id || padSaver.has(id)) return;
+        const { status, data } = await ask('GET', `/api/notes/${encodeURIComponent(id)}`);
+        if (id !== currentNotepadId || padSaver.has(id) || editor.value !== shown || collaborationManager.isReceivingUpdate) return;
+        if (status === 404) return currentPadGone();
+        if (status !== 200 || typeof data?.content !== 'string') return;
+        const text = padSaver.open(id, data);
+        if (text !== shown) setEditorText(text);
+    }
+
+    // Put text in the editor that was not typed here. The cursor stays at the same words.
+    function setEditorText(text) {
+        const was = editor.value, { selectionStart, selectionEnd, scrollTop } = editor;
+        let same = 0;
+        while (same < was.length && was[same] === text[same]) same++;
+        const moved = (at) => at <= same ? at : Math.max(same, at + text.length - was.length);
+        editor.value = text;
+        if (document.activeElement === editor) editor.setSelectionRange(moved(selectionStart), moved(selectionEnd));
+        editor.scrollTop = scrollTop;
+        previousEditorValue = editor.value;
+        // The steps to undo are places in the old text.
+        if (currentNotepadId) {
+            saveUndoStack(undoStack = []);
+            saveRedoStack(redoStack = []);
+        }
+        previewManager.updatePreviewIfActive(editor.value);
+    }
 
     // Helper function to handle tab indentation
     function handleTabIndentation(textarea, start, end, value) {
@@ -506,11 +621,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function saveUndoStack(stack, notepadId = currentNotepadId) {
-        sessionStorage.setItem(getUndoStackKey(notepadId), JSON.stringify(stack));
+        storeStack(getUndoStackKey(notepadId), stack);
     }
 
     function saveRedoStack(stack, notepadId = currentNotepadId) {
-        sessionStorage.setItem(getRedoStackKey(notepadId), JSON.stringify(stack));
+        storeStack(getRedoStackKey(notepadId), stack);
+    }
+
+    // Very long pastes can fill the storage. Undo then forgets; typing and saving go on.
+    function storeStack(key, stack) {
+        try {
+            sessionStorage.setItem(key, JSON.stringify(stack));
+        } catch (e) {
+            sessionStorage.removeItem(key);
+        }
     }
 
     // Initialize stacks per session and notepad
@@ -622,6 +746,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Handle text input events
         editor.addEventListener('input', (e) => {
+            // First: whatever goes wrong below, the words are kept. Letters still being composed wait for their word.
+            debouncedSave(e.target.value, collaborationManager.isReceivingUpdate ? 5000 : undefined);
             if (collaborationManager.isReceivingUpdate) {
                 if (DEBUG) console.log('Ignoring input event during remote update');
                 return;
@@ -633,6 +759,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             const target = e.target;
             const changeStart = target.selectionStart;
+            if (!e.inputType) { // Set by a tool, not typed: there is no single change to pass on
+                previousEditorValue = target.value;
+                previewManager.updatePreviewIfActive(target.value);
+                return;
+            }
             // Handle different types of input
             if (e.inputType.startsWith('delete')) {
                 const lengthDiff = previousEditorValue.length - target.value.length;
@@ -713,7 +844,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             previousEditorValue = target.value;
             previewManager.updatePreviewIfActive(target.value);
-            debouncedSave(target.value);
             collaborationManager.updateLocalCursor();
         });
     
@@ -749,199 +879,97 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     /* Notepad Controls */
     // Create new notepad
-    async function createNotepad() {
-        try {
-            const response = await fetchWithPin('/api/notepads', { method: 'POST' });
-            const newNotepad = await response.json();
-            await loadNotepads();
-            notepadSelector.value = newNotepad.id;
-            currentNotepadId = newNotepad.id;
-            collaborationManager.currentNotepadId = currentNotepadId;
-            editor.value = '';
-            previousEditorValue = '';
-            
-            // Initialize fresh undo/redo stacks for new notepad
-            undoStack = [];
-            redoStack = [];
-            saveUndoStack(undoStack, currentNotepadId);
-            saveRedoStack(redoStack, currentNotepadId);
-            
-            // Clear preview if in preview mode
-            if (previewManager.getPreviewMode()) {
-                previewManager.clearPreview();
-            }
-            
-            // Update URL with new notepad name
-            updateUrlWithNotepad(newNotepad.name);
-            
-            if (collaborationManager.ws && collaborationManager.ws.readyState === WebSocket.OPEN) {
-                collaborationManager.ws.send(JSON.stringify({
-                    type: 'notepad_change'
-                }));
-            }
-
-            toaster.show(`New notepad: ${newNotepad.name}`, 'success')
-        } catch (err) {
-            console.error('Error creating notepad:', err);
-            toaster.show('Error creating notepad', 'error', true);
+    let nextPadId = null; // Kept until the server answers, so trying again cannot make a second pad
+    const createNotepad = oneAtATime(async () => {
+        nextPadId ||= newPadId();
+        const { status, data: pad } = await ask('POST', '/api/notepads', { id: nextPadId });
+        if (status !== 200 || !pad?.id || !pad.name) {
+            toaster.show('Could not make a new pad. Try again.', 'error', false, 4000);
+            return;
         }
-    };
+        nextPadId = null;
+        if (!await refreshList()) showList([...currentNotepads, { id: pad.id, name: pad.name }]);
+        collaborationManager.tell({ type: 'notepad_change' });
+        toaster.show(`New notepad: ${pad.name}`, 'success');
+        await selectNotepad(pad.id);
+    }, 600);
 
-    // Rename notepad
-    async function renameNotepad(newName, showStatus = true) {
-        try {
-            const response = await fetchWithPin(`/api/notepads/${currentNotepadId}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ name: newName }),
-            });
-            
-            const result = await response.json();
-            await loadNotepads();
-            notepadSelector.value = currentNotepadId;
-            
-            // Show notification if the backend modified the name for uniqueness
-            if (result.name !== newName && showStatus) {
-                toaster.show(`Name changed to "${result.name}" to ensure uniqueness`);
-            }
-            
-            // Update URL with new notepad name
-            updateUrlWithNotepad(result.name);
-            
-            // Broadcast the rename to other users (use the final name from server)
-            if (collaborationManager.ws && collaborationManager.ws.readyState === WebSocket.OPEN) {
-                collaborationManager.ws.send(JSON.stringify({
-                    type: 'notepad_rename',
-                    notepadId: currentNotepadId,
-                    newName: result.name
-                }));
-            }
-
-            if (showStatus && result.name === newName) {
-                toaster.show('Renamed notepad');
-            }
-        } catch (err) {
-            console.error('Error renaming notepad:', err);
-            toaster.show('Error renaming notepad', 'error', true);
+    // Rename notepad. Answers whether the server took the name.
+    const renameNotepad = oneAtATime(async (newName) => {
+        const id = currentNotepadId;
+        if (!id) return false;
+        const { status, data: result } = await ask('PUT', `/api/notepads/${encodeURIComponent(id)}`, { name: newName });
+        if (status !== 200 || !result?.name) {
+            toaster.show('Not renamed. Try again, or try a shorter name.', 'error', false, 4000);
+            return false;
         }
-    };
+        if (!await refreshList()) showList(currentNotepads.map(np => np.id === id ? { ...np, name: result.name } : np));
+
+        if (id === currentNotepadId) updateUrlWithNotepad(result.name);
+
+        // Broadcast the rename to other users (use the final name from server)
+        collaborationManager.tell({ type: 'notepad_rename', notepadId: id, newName: result.name });
+
+        // The backend modified the name for uniqueness
+        if (result.name !== newName) toaster.show(`Name changed to "${result.name}" to ensure uniqueness`);
+        else toaster.show('Renamed notepad');
+        return true;
+    });
 
     // Save state is the cloud icon beside the note picker, never a toast: saved, pending (edits waiting for the
     // debounce), saving, or error (red; a click retries). A failed save still gets one toast, since it can lose work.
-    function setSaveState(state) {
+    function showSaveState() {
+        let state = currentNotepadId ? padSaver.state(currentNotepadId) : startFailed ? 'error' : 'saved';
+        const other = state === 'saved' && padSaver.failing()[0];
+        if (other) state = 'error';
         const labels = {
             saved: `Saved ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
             pending: 'Unsaved changes',
             saving: 'Saving…',
-            error: 'Not saved. Click to try again',
+            error: !currentNotepadId ? 'Could not load your pads. Click to try again'
+                : other ? `"${other.name}" is not saved. Click to try again` : 'Not saved. Click to try again',
         };
         saveStatus.dataset.state = state;
         saveStatus.setAttribute('aria-label', labels[state]);
         saveStatus.setAttribute('data-tooltip', labels[state]);
     }
 
-    async function saveNotes(content) {
-        const wasError = saveStatus.dataset.state === 'error';
-        setSaveState('saving');
-        try {
-            await fetchWithPin(`/api/notes/${currentNotepadId}`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ content }),
-            }).then((res) => { if (!res.ok) throw new Error(`Save answered ${res.status}`); return res; });
-            
-            if (collaborationManager.ws && collaborationManager.ws.readyState === WebSocket.OPEN && !collaborationManager.isReceivingUpdate) {
-                collaborationManager.ws.send(JSON.stringify({
-                    type: 'update',
-                    notepadId: currentNotepadId,
-                    content: content
-                }));
-            }
-            
-            lastSaveTime = Date.now();
-            setSaveState(editor.value === content ? 'saved' : 'pending');
-            saveRetryDelay = 0;
-        } catch (err) {
-            console.error('Error saving notes:', err);
-            setSaveState('error');
-            if (!wasError) toaster.show('Not saved: check your connection', 'error', false, 4000);
-            // Try again by itself (2 s, doubling to 30 s) so a note typed on a bad connection still lands.
-            saveRetryDelay = Math.min((saveRetryDelay || 1000) * 2, 30000);
-            clearTimeout(saveTimeout);
-            saveTimeout = setTimeout(retryFailedSave, saveRetryDelay);
-        }
-    };
-
-    function retryFailedSave() {
-        if (saveStatus.dataset.state !== 'error') return;
-        clearTimeout(saveTimeout);
-        saveNotes(editor.value);
+    // Keep the open pad's words; they go to the server after a pause in typing.
+    function debouncedSave(content, pause) {
+        if (currentNotepadId) padSaver.typed(currentNotepadId, currentNotepadName, content, pause);
     }
 
-    // Check if we should do a periodic save
-    function checkPeriodicSave(content) {
-        const now = Date.now();
-        if (now - lastSaveTime >= SAVE_INTERVAL) {
-            saveNotes(content, true);
-        }
-    };
-
-    // Debounced save
-    function debouncedSave(content) {
-        setSaveState('pending');
-        clearTimeout(saveTimeout);
-        saveTimeout = setTimeout(async () => {
-            await saveNotes(content, true);
-        }, 300);
-    };
+    // Send what is waiting, for every pad, and catch up with what other devices saved.
+    function syncNow(asked) {
+        if (!currentNotepadId) return startPads();
+        padSaver.retry(asked);
+        showSaveState();
+        return refreshPad();
+    }
 
     // Delete notepad
-    async function deleteNotepad() {
-        try {
-            if (currentNotepadId === 'default') {
-                toaster.show('Cannot delete the default notepad', 'error');
-                return;
-            }
-            const currentNotepadName = notepadSelector.options[notepadSelector.selectedIndex].textContent;
-            
-            const response = await fetchWithPin(`/api/notepads/${currentNotepadId}`, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json'
-                }
-            });
-            
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.error || 'Failed to delete notepad');
-            }
-            
-            if (collaborationManager.ws && collaborationManager.ws.readyState === WebSocket.OPEN) {
-                collaborationManager.ws.send(JSON.stringify({
-                    type: 'notepad_delete',
-                    notepadId: currentNotepadId,
-                    notepadName: currentNotepadName
-                }));
-            }
-
-            await loadNotepads();
-            
-            // Hide Delete Modal
-            deleteModal.classList.remove('visible');
-            toaster.show('Notepad deleted')
-        } catch (err) {
-            console.error('Error deleting notepad:', err);
-            toaster.show('Error deleting notepad', 'error', true);
+    const deleteNotepad = oneAtATime(async () => {
+        const id = currentNotepadId, name = currentNotepadName;
+        if (!id) return;
+        if (id === 'default') {
+            toaster.show('Cannot delete the default notepad', 'error');
+            return;
         }
-    };
+        const { status } = await ask('DELETE', `/api/notepads/${encodeURIComponent(id)}`);
+        if (status !== 200) {
+            toaster.show('Error deleting notepad', 'error', true);
+            return;
+        }
+        deleteModal.classList.remove('visible'); // Before another pad opens: a second tap must not reach that one
+        padSaver.forget(id);
+        collaborationManager.tell({ type: 'notepad_delete', notepadId: id, notepadName: name });
+        toaster.show('Notepad deleted');
+        if (id === currentNotepadId) await openAnotherPad(); else await refreshList();
+    });
 
     // Download file with specified extension
     function downloadNotepad(extension) {
-        const notepadName = notepadSelector.options[notepadSelector.selectedIndex].text;
+        const notepadName = currentNotepadName;
         const content = editor.value;
         
         // Strip any existing extension from notepad name
@@ -966,7 +994,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Print current notepad
     async function printNotepad() {
-        const notepadName = notepadSelector.options[notepadSelector.selectedIndex].text;
+        const notepadName = currentNotepadName;
         const content = editor.value;
         const currentSettings = settingsManager.getSettings();
         const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
@@ -981,7 +1009,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 <!DOCTYPE html>
                 <html data-theme="${currentTheme}">
                 <head>
-                    <title>${notepadName}</title>
+                    <title>${notepadName.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title>
                     <style>
                         /* Main application styles */
                         ${mainStyles}
@@ -1020,45 +1048,49 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     };
 
-    function getNotepadIndexById(id) {
-        // Find the index of the option with the matching id
-        const options = notepadSelector.options;
-        let newIndex = -1; // Initialize to -1 (not found)
-
-        for (let i = 0; i < options.length; i++) {
-            if (options[i].value === id) {
-                newIndex = i;
-                break; // Found the index, exit the loop
-            }
+    // Open a pad. The editor, the picker and the pad that words are saved to change together, once the new pad is
+    // really there; until then, and when it fails, the pad on screen stays and keeps what is typed.
+    async function selectNotepad(id, { updateUrl = true, quiet = false } = {}) {
+        const turn = ++selectTurn;
+        if (currentNotepadId) notepadSelector.value = currentNotepadId;
+        if (id === currentNotepadId) {
+            editor.focus();
+            await refreshPad();
+            return true;
         }
+        const name = currentNotepads.find(np => np.id === id)?.name || 'that pad';
+        const slow = setTimeout(() => { if (turn === selectTurn && !quiet) toaster.show(`Opening "${name}"…`, 'success', false, 1500); }, 600);
+        padSaver.flush(currentNotepadId);
+        while (padSaver.settled(id)) await padSaver.settled(id); // Its own last words first, or the older text would come back
+        const { status, data } = await ask('GET', `/api/notes/${encodeURIComponent(id)}`);
+        clearTimeout(slow);
+        if (turn !== selectTurn) return false;
+        if (status !== 200 || typeof data?.content !== 'string') {
+            if (!quiet) toaster.show(status === 404 ? `"${name}" was deleted on another device.`
+                : `Could not open "${name}". Check your connection and try again.`, 'error', false, 5000);
+            if (status === 404) await refreshList();
+            return false;
+        }
+        padSaver.flush(currentNotepadId); // Typed while the new pad was on its way
 
-        // Update the selectedIndex if found
-        newIndex <= 0 ? 0 : newIndex;
-        notepadSelector.selectedIndex = newIndex;
-        return newIndex;
-    }
+        currentNotepadId = collaborationManager.currentNotepadId = id;
+        currentNotepadName = name;
+        operationsManager.clearPendingOperations(); // They are places in the other pad's text
+        editor.value = padSaver.open(id, data);
+        editor.readOnly = false;
+        previousEditorValue = editor.value;
+        previewManager.updatePreviewIfActive(editor.value);
 
-    /* IMPORTANT
-    this loadNotes is async so this function must be awaited 
-    or else autosave can overwrite other notepads with previous editor content */
-    async function selectNotepad(id) {
-        currentNotepadId = id;
-        collaborationManager.currentNotepadId = currentNotepadId;
-        await loadNotes(currentNotepadId);
-        
         // Load undo/redo stacks for the selected notepad
-        undoStack = loadUndoStack(currentNotepadId);
-        redoStack = loadRedoStack(currentNotepadId);
-        
-        editor.focus();
+        undoStack = loadUndoStack(id);
+        redoStack = loadRedoStack(id);
 
-        notepadSelector.selectedIndex = getNotepadIndexById(id);
-        
-        // Update URL with selected notepad name
-        const selectedOption = notepadSelector.options[notepadSelector.selectedIndex];
-        if (selectedOption) {
-            updateUrlWithNotepad(selectedOption.text);
-        }
+        editor.focus();
+        notepadSelector.value = id;
+        showSaveState();
+        collaborationManager.updateLocalCursor();
+        if (updateUrl) updateUrlWithNotepad(name);
+        return true;
     }
 
     function getNextNotepadIndex(forward = true) {
@@ -1074,10 +1106,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function selectNextNotepad(forward = true) {
-        const newIndex = getNextNotepadIndex(forward);
-        const notepadId = notepadSelector[newIndex].value;
-        await selectNotepad(notepadId);
-        return notepadId;
+        const next = notepadSelector[getNextNotepadIndex(forward)];
+        if (next) await selectNotepad(next.value);
     }
 
     function hideModal(modal, toastMessage) {
@@ -1109,16 +1139,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     
         renameNotepadBtn.addEventListener('click', () => {
             closeAllModals() // close any open modals
-            const currentNotepad = notepadSelector.options[notepadSelector.selectedIndex];
-            renameInput.value = currentNotepad.text;
+            renameInput.value = currentNotepadName;
             showModal(renameModal, renameInput);
         });
         renameInput.addEventListener('keyup', async (e) => {
             if (e.key === 'Enter') {
                 const newName = renameInput.value.trim();
                 if (newName) {
-                    await renameNotepad(newName);
-                    hideModal(renameModal);
+                    if (await renameNotepad(newName)) hideModal(renameModal);
                 }
             }
         });
@@ -1128,8 +1156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         renameConfirm.addEventListener('click', async () => {
             const newName = renameInput.value.trim();
             if (newName) {
-                await renameNotepad(newName);
-                hideModal(renameModal);
+                if (await renameNotepad(newName)) hideModal(renameModal);
             }
         });
         
@@ -1174,21 +1201,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         // The phone is back on a network or back on screen: retry a failed save and reconnect live sync now.
+        // On its way off screen: send what waits, since the page may not come back.
         const backOnline = () => {
-            if (document.visibilityState === 'hidden') return;
-            saveRetryDelay = 0;
-            retryFailedSave();
+            if (document.visibilityState === 'hidden') return padSaver.flush();
+            syncNow();
             collaborationManager.reconnectNow();
         };
         window.addEventListener('online', backOnline);
+        window.addEventListener('pagehide', () => padSaver.flush());
         document.addEventListener('visibilitychange', backOnline);
 
-        saveStatus.addEventListener('click', () => {
-            clearTimeout(saveTimeout);
-            saveNotes(editor.value);
-        });
+        saveStatus.addEventListener('click', () => syncNow(true));
         window.addEventListener('beforeunload', (e) => {
-            if (saveStatus.dataset.state !== 'saved') e.preventDefault();
+            if (padSaver.any()) e.preventDefault();
         });
 
         printNotepadBtn.addEventListener('click', () => {
@@ -1279,7 +1304,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 switch(e.key) {
                     case 's': {
                         e.preventDefault();
-                        await saveNotes(editor.value);
+                        await syncNow(true);
                         break;
                     }
                     case 'p': {
@@ -1453,15 +1478,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 
                 if (foundNotepad && foundNotepad.id !== currentNotepadId) {
                     // Don't update URL again since we're responding to a popstate
-                    const tempSelectNotepad = async (id) => {
-                        currentNotepadId = id;
-                        collaborationManager.currentNotepadId = currentNotepadId;
-                        await loadNotes(currentNotepadId);
-                        editor.focus();
-                        notepadSelector.selectedIndex = getNotepadIndexById(id);
-                    };
-                    
-                    await tempSelectNotepad(foundNotepad.id);
+                    await selectNotepad(foundNotepad.id, { updateUrl: false });
                 }
             }
         });
@@ -1535,6 +1552,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Initialize the app
     const initializeApp = async () => {
+        editor.readOnly = true; // Until a pad is open, words typed here would belong to none
+        padSaver.restore();
         setupToolTips();
         addEventListeners();
         appSettings = settingsManager.loadSettings();
@@ -1550,22 +1569,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 
                 return previewManager.initializeMarkdown(currentTheme, editor.value);
             })
-            .then(async () => { // Load notepads after config and markdown is initialized
-                await loadNotepads();
-                await loadNotes(currentNotepadId);
-                const urlParams = new URLSearchParams(window.location.search);
-                if (!urlParams.has('id') && currentNotepads.length > 0) {
-                    const currentNotepad = currentNotepads.find(np => np.id === currentNotepadId);
-                    if (currentNotepad) updateUrlWithNotepad(currentNotepad.name);
-                }
-            })
-            .finally(() => {
-                isInitialLoad = false;
-            })
             .catch(err => {
                 console.error('Error loading site configuration:', err);
-                toaster.show(err, "error", true);
-            });
+            })
+            .then(startPads) // Load notepads after config and markdown is initialized
+            .then(() => padSaver.retry()); // Words an earlier page could not send, for any pad
         
         applySettings(appSettings);
         previewManager.updatePreviewStyles();
