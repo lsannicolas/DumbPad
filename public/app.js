@@ -75,7 +75,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             await padSaver.settled(id);
         }
         return fetchWithPin(url);
-    }, selectNotepad, closeAllModals);
+    }, selectNotepad, { show: showModal, hide: hideModal });
     
     // Initialize preview manager
     const previewManager = new PreviewManager({
@@ -483,7 +483,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Another pad is on screen, or none: a box that asked about the one before must not act on this one.
     function padChanged() {
         dialogPad = null;
-        for (const modal of [renameModal, deleteModal]) modal.classList.remove('visible');
+        for (const modal of [renameModal, deleteModal]) hideModal(modal);
         askManager.noteChanged();
     }
 
@@ -766,7 +766,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             toaster.show('Error deleting notepad', 'error', true);
             return;
         }
-        deleteModal.classList.remove('visible'); // Before another pad opens: a second tap must not reach that one
+        hideModal(deleteModal); // Before another pad opens: a second tap must not reach that one
         padSaver.forget(id);
         collaborationManager.tell({ type: 'notepad_delete', notepadId: id, notepadName: name });
         toaster.show('Notepad deleted');
@@ -917,22 +917,43 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (next) await selectNotepad(next.value);
     }
 
-    function hideModal(modal, toastMessage) {
-        modal.classList.remove('visible');
-        if (toastMessage) toaster.show(toastMessage);
-        editor.focus();
-    }
+    // One window is open at a time. What is behind it is inert: no Tab, click or screen reader gets there. Not
+    // showModal(): that would also silence the messages, and take the window out of the part of the screen a phone's keyboard leaves.
+    let openModal = null, openedFrom = null;
+    const behindModals = document.querySelectorAll('.container > header, .container > main, #ask');
 
     function showModal(modal, inputToFocus) {
-        closeAllModals() // close any open modals
-        modal.classList.add('visible');
-        if (inputToFocus) inputToFocus.focus();
+        closeAllModals();
+        openModal = modal;
+        openedFrom = document.activeElement;
+        modal.classList.add('visible'); // Before show(), or Safari finds nothing in it to focus
+        modal.show();
+        behindModals.forEach((part) => { part.inert = true; });
+        inputToFocus?.focus();
     }
 
-    function closeAllModals() {
-        const modals = document.querySelectorAll('.modal');
-        if (modals) modals.forEach(m => hideModal(m));
-        searchManager.closeModal();
+    // Closes this window if it is the open one, and puts the focus back where it was.
+    function hideModal(modal, toastMessage) {
+        if (toastMessage) toaster.show(toastMessage);
+        if (!modal || modal !== openModal) return false;
+        openModal = null;
+        modal.classList.remove('visible');
+        behindModals.forEach((part) => { part.inert = false; });
+        modal.close();
+        if (modal === searchManager.searchModal) searchManager.closed();
+        (openedFrom && openedFrom !== document.body ? openedFrom : editor).focus(); // Safari does not focus a clicked button
+        return true;
+    }
+
+    const closeAllModals = () => hideModal(openModal);
+
+    // Tab goes around inside the open window.
+    function keepTabInside(e) {
+        const fields = [...openModal.querySelectorAll('button, input')], at = fields.indexOf(document.activeElement);
+        const edge = e.shiftKey ? 0 : fields.length - 1;
+        if (at !== -1 && at !== edge) return;
+        e.preventDefault();
+        fields[e.shiftKey ? fields.length - 1 : 0].focus();
     }
 
     // Enter pressed here, on purpose: not held down since the button that opened the window, and not the one that
@@ -954,7 +975,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         newNotepadBtn.addEventListener('click', createNotepad);
     
         renameNotepadBtn.addEventListener('click', () => {
-            closeAllModals() // close any open modals
             dialogPad = currentNotepadId && { id: currentNotepadId, name: currentNotepadName };
             renameInput.value = currentNotepadName;
             showModal(renameModal, renameInput);
@@ -1040,8 +1060,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         settingsButton.addEventListener('click', () => {
+            showModal(settingsModal, settingsEnableRemoteConnectionMessages); // First: loading applies them, and that focuses the editor
             settingsManager.loadSettings();
-            showModal(settingsModal, settingsEnableRemoteConnectionMessages);
         });
         settingsCancel.addEventListener('click', () => {
             hideModal(settingsModal);
@@ -1065,7 +1085,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function addShortcutEventListeners() {
         document.addEventListener('keydown', async (e) => {
-            if (e.key === 'Escape') closeAllModals();
+            if (e.key === 'Escape' && !closeAllModals()) editor.focus();
+            if (e.key === 'Tab' && openModal) keepTabInside(e);
 
             const windowsModifier = e.ctrlKey;
             const macModifier = e.metaKey;

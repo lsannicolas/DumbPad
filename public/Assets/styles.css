@@ -366,6 +366,11 @@ main {
     z-index: 1000;
     align-items: center;
     justify-content: center;
+    /* A dialog element, without the browser's own look */
+    max-width: none;
+    max-height: none;
+    border: 0;
+    color: inherit;
 }
 
 .modal.visible {
@@ -659,20 +664,7 @@ main {
 /* Search styles */
 /* Scoped Search Styles */
 #search-modal.modal {
-    display: none;
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
     background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    z-index: 1000;
-}
-#search-modal.hidden {
-    display: none;
 }
 .search-modal-content {
     background: var(--header-bg);

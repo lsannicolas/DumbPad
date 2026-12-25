@@ -36,7 +36,7 @@
                 </div>
                 <div class="header-right"> 
 
-                    <button id="copy-link" class="icon-button" data-tooltip="Copy Link">
+                    <button id="copy-link" class="icon-button" aria-label="Copy link" data-tooltip="Copy Link">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
                             <path d="M9 15l6 -6" />
@@ -44,12 +44,12 @@
                             <path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463" />
                         </svg>
                     </button>
-                    <button id="search-open" class="icon-button" data-tooltip="Search ({shortcut})" data-shortcuts='{"win": "ctrl+k", "mac": "cmd+k"}'>
+                    <button id="search-open" class="icon-button" aria-label="Search" data-tooltip="Search ({shortcut})" data-shortcuts='{"win": "ctrl+k", "mac": "cmd+k"}'>
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /><path d="M21 21l-6 -6" />
                         </svg>
                     </button>
-                    <button id="settings-button" class="icon-button" data-tooltip="Settings ({shortcut})" data-shortcuts='{"win": "ctrl+alt+,", "mac": "ctrl+cmd+,"}'>
+                    <button id="settings-button" class="icon-button" aria-label="Settings" data-tooltip="Settings ({shortcut})" data-shortcuts='{"win": "ctrl+alt+,", "mac": "ctrl+cmd+,"}'>
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                             <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
                             <path d="M14 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
@@ -88,7 +88,7 @@
                             <line x1="5" y1="12" x2="19" y2="12"></line>
                         </svg>
                     </button>
-                    <select id="notepad-selector" data-tooltip="{shortcut}" data-shortcuts='{"win": "ctrl+alt+up/down", "mac": "ctrl+cmd+up/down"}'>
+                    <select id="notepad-selector" aria-label="Notepad" data-tooltip="{shortcut}" data-shortcuts='{"win": "ctrl+alt+up/down", "mac": "ctrl+cmd+up/down"}'>
                     </select>
                     <button id="save-status" class="icon-button save-status" data-state="saved" aria-label="Saved" data-tooltip="Saved">
                         <svg class="ss-saved" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -154,7 +154,7 @@
                 </div>
             </div>
         </main>
-        <div id="toast-container" class="toast-container"></div>
+        <div id="toast-container" class="toast-container" role="status" aria-atomic="false"></div>
         <div id="ask" class="ask" hidden>
             <div id="ask-status" class="ask-status" role="status" hidden></div>
             <form id="ask-form" class="ask-bar">
@@ -165,29 +165,29 @@
                 </button>
             </form>
         </div>
-        <div id="rename-modal" class="modal">
+        <dialog id="rename-modal" class="modal" aria-labelledby="rename-title">
             <div class="modal-content">
-                <h2>Rename Notepad</h2>
-                <input type="text" id="rename-input" class="modal-input" placeholder="Enter new name">
+                <h2 id="rename-title">Rename Notepad</h2>
+                <input type="text" id="rename-input" class="modal-input" aria-label="New name" placeholder="Enter new name">
                 <div class="modal-buttons">
                     <button id="rename-cancel">Cancel</button>
                     <button id="rename-confirm">Rename</button>
                 </div>
             </div>
-        </div>
-        <div id="delete-modal" class="modal">
+        </dialog>
+        <dialog id="delete-modal" class="modal" aria-labelledby="delete-title" aria-describedby="delete-message">
             <div class="modal-content">
-                <h2>Delete Notepad</h2>
-                <p class="modal-message">Are you sure you want to delete this notepad? This action cannot be undone.</p>
+                <h2 id="delete-title">Delete Notepad</h2>
+                <p id="delete-message" class="modal-message">Are you sure you want to delete this notepad? This action cannot be undone.</p>
                 <div class="modal-buttons">
                     <button id="delete-cancel">Cancel</button>
                     <button id="delete-confirm" class="danger">Delete</button>
                 </div>
             </div>
-        </div>
-        <div id="download-modal" class="modal">
+        </dialog>
+        <dialog id="download-modal" class="modal" aria-labelledby="download-title">
             <div class="modal-content">
-                <h2>Download Format</h2>
+                <h2 id="download-title">Download Format</h2>
                 <p class="modal-message">Choose a format to download your notepad.</p>
                 <div class="modal-buttons">
                     <button id="download-cancel">Cancel</button>
@@ -195,18 +195,18 @@
                     <button id="download-txt">Text (.txt)</button>
                 </div>
             </div>
-        </div>
+        </dialog>
         <!-- Fuzzy Search Modal -->
-        <div id="search-modal" class="modal hidden">
+        <dialog id="search-modal" class="modal" aria-label="Search">
             <div class="search-modal-content">
-                <input type="text" id="search-box" placeholder="Search notes..." autofocus />
+                <input type="text" id="search-box" aria-label="Search notes" placeholder="Search notes..." autofocus />
                 <ul id="search-results"></ul>
             </div>
-        </div>
+        </dialog>
         <!-- Settings Modal -->
-        <div id="settings-modal" class="modal">
+        <dialog id="settings-modal" class="modal" aria-labelledby="settings-title">
             <div class="modal-content">
-                <h2>Settings</h2>
+                <h2 id="settings-title">Settings</h2>
                 <div class="settings-form">
                     <label class="settings-label">
                         Enable Remote Connection Messages:
@@ -240,7 +240,7 @@
                     <button id="settings-save">Save</button>
                 </div>
             </div>
-        </div>
+        </dialog>
     </div>
     <script src="app.js" type="module"></script>
 </body>

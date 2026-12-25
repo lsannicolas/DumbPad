@@ -19,7 +19,7 @@ function element() {
         fire: (type, more) => Promise.all((listeners[type] || []).map((run) => run({ target: el, preventDefault() {}, ...more }))),
         setAttribute: (k, v) => { el.attributes[k] = v; }, getAttribute: (k) => el.attributes[k] ?? null, removeAttribute() {},
         querySelector: () => null, querySelectorAll: () => [], appendChild: (c) => kids.push(c), append: (...c) => kids.push(...c), remove() {}, removeChild() {},
-        replaceChildren: (...c) => { el.options = c; }, setSelectionRange() {}, focus() {}, get kids() { return kids; },
+        replaceChildren: (...c) => { el.options = c; }, setSelectionRange() {}, focus() {}, show() {}, close() {}, get kids() { return kids; },
     };
     return el;
 }
