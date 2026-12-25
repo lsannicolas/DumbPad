@@ -1,3 +1,5 @@
+import { cleanHtml, cleanHtmlText } from './clean-html.js';
+
 /**
  * PreviewManager handles all markdown preview functionality including:
  * - Toggling between edit, split, and preview modes
@@ -477,13 +479,6 @@ export class PreviewManager {
     }
 
     /**
-     * Clear the preview pane content
-     */
-    clearPreview() {
-        this.previewPane.innerHTML = '';
-    }
-
-    /**
      * Update preview content if in preview mode
      */
     async updatePreviewIfActive(content) {
@@ -497,7 +492,7 @@ export class PreviewManager {
      */
     getFormattedContentForPrint(content, isMarkdownFile) {
         if (isMarkdownFile || this.isPreviewActive) {
-            return this.marked.parse(content);
+            return cleanHtmlText(this.marked.parse(content));
         } else {
             return content
                 .replace(/&/g, '&amp;')
@@ -779,10 +774,12 @@ export class PreviewManager {
      * Render markdown content to the preview pane
      */
     async renderMarkdownPreview(content) {
+        const turn = this.renderTurn = (this.renderTurn || 0) + 1;
         // Load any additional languages that might be in the content
         await this.loadAdditionalLanguages(content);
+        if (turn !== this.renderTurn) return; // Newer text, or another pad, came in meanwhile
         
-        this.previewPane.innerHTML = this.marked.parse(content);
+        this.previewPane.replaceChildren(cleanHtml(this.marked.parse(content)));
         this.addCopyLangButtonsToCodeBlocks();
     }
 

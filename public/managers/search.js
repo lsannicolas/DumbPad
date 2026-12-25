@@ -37,14 +37,17 @@ export default class SearchManager {
     if(this.cache[`${this.query}-${this.page}}`])
       return displayResults(this.cache[this.query]);
 
-    const response = await this.fetchWithPin(`/api/search?query=${this.query}&page=${newPage}`);
+    const response = await this.fetchWithPin(`/api/search?query=${encodeURIComponent(this.query)}&page=${newPage}`);
     const results = await response.json();
     this.cache[`${this.query}-${this.page}`] = results;
     this.displayResults(results);
   }
 
+  // The text as page nodes, with what was searched for marked. Pad names and words are text, never page code.
   highlightMatch(text) {
-    return text.replace(new RegExp(this.query, "gi"), (match) => `<mark>${match}</mark>`);
+    const query = this.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return text.split(new RegExp(`(${query})`, "gi")).map((part, i) =>
+      i % 2 ? Object.assign(document.createElement("mark"), { textContent: part }) : part);
   }
 
   handleKeydown(e) {
@@ -65,14 +68,14 @@ export default class SearchManager {
       return;
     }
 
-    let html = results
-      .map((result, i) => 
-        `<li class="${i === this.selectedIndex ? 'selected' : ''}" data-id="${result.id}">
-            <strong>${this.highlightMatch(result.name)}</strong> [${result.match}]
-         </li>`
-      ).join("");
-
-    this.searchResults.innerHTML = html;
+    this.searchResults.replaceChildren(...results.map((result, i) => {
+      const item = document.createElement("li"), name = document.createElement("strong");
+      if (i === this.selectedIndex) item.classList.add("selected");
+      item.dataset.id = result.id;
+      name.append(...this.highlightMatch(result.name));
+      item.append(name, ` [${result.match}]`);
+      return item;
+    }));
 
     // Update resultItems after the DOM has been updated
     this.resultItems = this.searchResults.querySelectorAll("li");

@@ -106,23 +106,13 @@ const checkAndUpdateCache = async () => {
   console.log("App version:", appVersion);
   console.log("Cache version:", cacheVersion);
   
-  if (!cacheVersion) {
-    // First time installation
-    console.log("First time installation - installing cache");
-    await installNewCache(appVersion);
-    return { updated: true, firstInstall: true };
-  }
+  // A check that was cut short can leave a new cache with nothing in it, or the old one beside the new one. The fetch
+  // handler finds the oldest first, so what is left of an old version always goes.
+  const complete = (await (await caches.open(getCacheName(appVersion))).keys()).length > 0;
+  if (!complete) await installNewCache(appVersion);
+  const removed = await cleanupOldCaches(appVersion);
   
-  if (cacheVersion !== appVersion) {
-    // Version mismatch - update cache
-    console.log("Version mismatch - updating cache");
-    await installNewCache(appVersion);
-    await cleanupOldCaches(appVersion);
-    return { updated: true, firstInstall: false };
-  }
-  
-  console.log("Cache up to date");
-  return { updated: false, firstInstall: false };
+  return { updated: !complete || removed.length > 0, firstInstall: !cacheVersion };
 };
 
 self.addEventListener("install", (event) => {

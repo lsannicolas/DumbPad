@@ -4,35 +4,41 @@ export const OperationType = {
     DELETE: 'delete'
 };
 
+// A short mark of a whole text, to tell whether two pages hold the same one (cyrb53, a 53-bit hash).
+export function textMark(text) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 2654435761);
+        b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return `${text.length}:${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
+}
+
 export class OperationsManager {
     constructor() {
         this.DEBUG = false;
-        this.localVersion = 0;  // Local operation counter
-        this.serverVersion = 0; // Last acknowledged server version
-        this.pendingOperations = new Map(); // Map of operation ID to operation
         this.nextOperationId = 0;
     }
 
     // Create an operation object with unique ID
     createOperation(type, position, text = '', userId) {
-        const operationId = this.nextOperationId++;
-        const operation = {
-            id: operationId,
-            type,
-            position,
-            text,
-            userId,
-            localVersion: this.localVersion++,
-            serverVersion: this.serverVersion,
-            timestamp: Date.now()
-        };
-        this.pendingOperations.set(operationId, operation);
-        
-        if (this.DEBUG) {
-            console.log('Created operation:', operation);
-        }
-        
+        const operation = { id: this.nextOperationId++, type, position, text, userId, timestamp: Date.now() };
+        if (this.DEBUG) console.log('Created operation:', operation);
         return operation;
+    }
+
+    // The operations that turn one text into another: what went is deleted, what came is inserted.
+    operationsBetween(before, after, userId) {
+        let start = 0, end = 0;
+        const most = Math.min(before.length, after.length);
+        while (start < most && before[start] === after[start]) start++;
+        while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+        const gone = before.slice(start, before.length - end), come = after.slice(start, after.length - end);
+        return [[OperationType.DELETE, gone], [OperationType.INSERT, come]].filter(([, text]) => text)
+            .map(([type, text]) => this.createOperation(type, start, text, userId));
     }
 
     // Apply an operation to the text
@@ -55,92 +61,4 @@ export class OperationsManager {
         
         return result;
     }
-
-    // Handle operation acknowledgment
-    handleOperationAck(operationId, serverVer) {
-        if (this.pendingOperations.has(operationId)) {
-            if (this.DEBUG) {
-                console.log('Operation acknowledged:', operationId, 'server version:', serverVer);
-            }
-            const operation = this.pendingOperations.get(operationId);
-            operation.serverVersion = serverVer;
-            this.pendingOperations.delete(operationId);
-            this.serverVersion = Math.max(this.serverVersion, serverVer);
-        }
-    }
-
-    // Transform operation against another operation with improved handling
-    transformOperation(operation, against) {
-        if (operation.timestamp < against.timestamp) {
-            return operation;
-        }
-
-        let newOperation = { ...operation };
-
-        if (against.type === OperationType.INSERT) {
-            if (operation.position > against.position) {
-                newOperation.position += against.text.length;
-            } else if (operation.position === against.position) {
-                // For concurrent insertions at the same position,
-                // order by user ID to ensure consistency
-                if (operation.userId > against.userId) {
-                    newOperation.position += against.text.length;
-                }
-            }
-        } else if (against.type === OperationType.DELETE) {
-            if (operation.type === OperationType.INSERT) {
-                // Handle insert against delete
-                if (operation.position >= against.position + against.text.length) {
-                    newOperation.position -= against.text.length;
-                } else if (operation.position > against.position) {
-                    newOperation.position = against.position;
-                }
-            } else if (operation.type === OperationType.DELETE) {
-                // Handle delete against delete
-                if (operation.position >= against.position + against.text.length) {
-                    newOperation.position -= against.text.length;
-                } else if (operation.position + operation.text.length <= against.position) {
-                    // No change needed
-                } else {
-                    // Handle overlapping deletions
-                    const overlapStart = Math.max(operation.position, against.position);
-                    const overlapEnd = Math.min(
-                        operation.position + operation.text.length,
-                        against.position + against.text.length
-                    );
-                    const overlap = overlapEnd - overlapStart;
-                    
-                    if (operation.position < against.position) {
-                        // Our deletion starts before the other deletion
-                        newOperation.text = operation.text.slice(0, against.position - operation.position);
-                    } else {
-                        // Our deletion starts within or after the other deletion
-                        newOperation.position = against.position;
-                        newOperation.text = operation.text.slice(overlap);
-                    }
-                    
-                    if (newOperation.text.length === 0) {
-                        return null; // Operation is no longer needed
-                    }
-                }
-            }
-        }
-
-        if (this.DEBUG) {
-            console.log('Transformed operation:', operation, 'against:', against, 'result:', newOperation);
-        }
-
-        return newOperation;
-    }
-
-    // Get all pending operations
-    getPendingOperations() {
-        return Array.from(this.pendingOperations.values())
-            .sort((a, b) => a.timestamp - b.timestamp);
-    }
-
-    // Clear all pending operations
-    clearPendingOperations() {
-        this.pendingOperations.clear();
-    }
-} 
+}
