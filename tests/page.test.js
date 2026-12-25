@@ -25,9 +25,9 @@ function element() {
 }
 
 let pages = 0;
-async function open() {
+async function open(hold = null) {
     const pads = [{ id: 'default', name: 'Default', text: 'first' }, { id: 'b', name: 'Recipes', text: 'cake' }], fails = new Set(), els = {};
-    const page = { pads, fails, hold: null, el: (id) => (els[id] ??= element()), said: () => page.el('toast-container').kids.map((k) => k.textContent) };
+    const page = { pads, fails, hold, el: (id) => (els[id] ??= element()), said: () => page.el('toast-container').kids.map((k) => k.textContent) };
     const reply = (status, data) => ({ ok: status < 300, status, json: async () => data });
     const fetch = async (url, { method = 'GET', body } = {}) => {
         const [, , kind, id] = url.split('/'), pad = pads.find((p) => p.id === id), sent = body && JSON.parse(body);
@@ -38,6 +38,7 @@ async function open() {
         if (kind === 'notes' && method === 'GET') return reply(200, { content: pad.text, version: pad.text });
         if (kind === 'notes') { pad.text = sent.content; return reply(200, { success: true, version: pad.text }); }
         if (method === 'GET') return reply(200, { notepads_list: pads.map(({ id, name }) => ({ id, name })), note_history: 'default' });
+        if (method === 'DELETE') { pads.splice(pads.indexOf(pad), 1); return reply(200, { success: true }); }
         if (method === 'PUT') { pad.name = sent.name; return reply(200, { id, name: sent.name }); }
         const made = { id: `new${pads.length}`, name: `Notepad ${pads.length}`, text: '' };
         pads.push(made);
@@ -49,16 +50,16 @@ async function open() {
     const store = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
     const page_ = {
         document: { getElementById: page.el, querySelectorAll: () => [], querySelector: () => null, createElement: element, addEventListener: (type, run) => { if (type === 'DOMContentLoaded') start = run; },
-            body: element(), head: element(), documentElement: element(), visibilityState: 'visible' },
+            activeElement: null, body: element(), head: element(), documentElement: element(), visibilityState: 'visible' },
         window: globalThis, location: new URL('http://scratch.example/'), history: { pushState() {} }, matchMedia: () => ({ matches: true }), getComputedStyle: () => ({}),
-        addEventListener() {}, localStorage: store, sessionStorage: store, fetch, WebSocket: class { static OPEN = 1; readyState = 0; }, navigator: { userAgent: '' },
+        addEventListener() {}, localStorage: store, sessionStorage: store, fetch, WebSocket: class { static OPEN = 1; readyState = 0; sent = []; constructor() { page.ws = this; } send(m) { this.sent.push(JSON.parse(m)); } }, navigator: { userAgent: '' },
         Option: class { constructor(text, value) { this.text = this.textContent = text; this.value = value; } },
     };
     for (const [name, value] of Object.entries(page_)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
     await import(`${pathToFileURL(path.join(ROOT, 'public/app.js')).href}?page=${++pages}`);
     await start();
     page.editor = page.el('editor');
-    await until(() => page.editor.value === 'first');
+    if (!hold) await until(() => page.editor.value === 'first');
     page.type = (text) => { page.editor.value = text; return page.editor.fire('input', { inputType: 'insertText', data: text.at(-1) }); };
     page.pick = (id) => { select.value = id; return select.fire('change'); };
     page.text = (id) => pads.find((p) => p.id === id).text;
@@ -116,4 +117,76 @@ test('two quick taps on New make one pad', async () => {
     await Promise.all([first, p.el('new-notepad').fire('click')]);
     assert.strictEqual(p.pads.length, 3);
     assert.strictEqual(p.el('notepad-selector').value, 'new2');
+});
+
+test('a box that asks about one pad never acts on another', async () => {
+    const p = await open(), shown = (id) => p.el(id).classList.contains('visible');
+    await p.pick('b');
+    await p.el('delete-notepad').fire('click');
+    assert.ok(shown('delete-modal'));
+    await p.pick('default');
+    assert.ok(!shown('delete-modal'));
+    await p.el('delete-confirm').fire('click');
+    assert.strictEqual(p.pads.length, 2);
+
+    await p.pick('b');
+    await p.el('rename-notepad').fire('click');
+    let ready;
+    p.hold = new Promise((r) => { ready = r; });
+    const picked = p.pick('default');              // still on its way when the button is pressed
+    p.el('rename-input').value = 'Dinner';
+    await p.el('rename-confirm').fire('click');
+    ready();
+    await picked;
+    assert.deepStrictEqual(p.pads.map((x) => x.name), ['Default', 'Dinner']);
+});
+
+test('live typing goes in only where the text is the same and nothing is unsent', async () => {
+    const { OperationsManager, textMark } = await import('../public/managers/operations.js');
+    const p = await open(), ops = new OperationsManager();
+    const arrives = (operation) => p.ws.onmessage({ data: JSON.stringify({ type: 'operation', notepadId: 'default', userId: 'other', operation }) });
+    const made = (before, after) => {
+        let text = before;
+        return ops.operationsBetween(before, after, 'other').map((op) => {
+            const from = textMark(text);
+            text = ops.applyOperation(op, text);
+            return { ...op, before: from, after: textMark(text) };
+        });
+    };
+    made('first', 'second word').forEach(arrives);
+    assert.strictEqual(p.editor.value, 'second word');
+    const late = made('second word', 'word');
+    await p.type('second word, buy');
+    late.forEach(arrives);                         // made before these words were typed
+    assert.strictEqual(p.editor.value, 'second word, buy');
+    await until(() => p.text('default') === 'second word, buy');
+    await wait(50);
+    late.forEach(arrives);                         // nothing unsent now, but it is another text
+    arrives({ id: 1, type: 'delete', position: 0, text: 'second' });   // a page from before this does not say what it was made on
+    assert.strictEqual(p.editor.value, 'second word, buy');
+
+    // What this page sends says it, also for a paste over other words.
+    p.ws.readyState = 1; p.ws.sent.length = 0;
+    await p.editor.fire('input', { inputType: 'insertFromPaste', data: null, target: Object.assign(p.editor, { value: 'second try, buy' }) });
+    const sent = p.ws.sent.filter((m) => m.type === 'operation').map((m) => m.operation);
+    assert.deepStrictEqual(sent.map((o) => [o.type, o.position, o.text]), [['delete', 7, 'word'], ['insert', 7, 'try']]);
+    assert.deepStrictEqual([sent[0].before, sent[0].after, sent[1].after], [textMark('second word, buy'), sent[1].before, textMark('second try, buy')]);
+});
+
+test('a pad picked while the first one is still opening stays open', async (t) => {
+    const later = globalThis.setTimeout;
+    globalThis.setTimeout = (run, ms, ...args) => later(run, ms === 5000 ? 50 : ms, ...args);   // the page's pause before it tries again
+    t.after(() => { globalThis.setTimeout = later; });
+    let ready;
+    const p = await open(new Promise((r) => { ready = r; }));
+    await until(() => p.el('notepad-selector').options.length === 2);
+    await wait(10);
+    const picked = p.pick('b');
+    await wait(10);
+    ready();
+    await picked;
+    assert.strictEqual(p.editor.value, 'cake');
+    await wait(150);
+    assert.strictEqual(p.editor.value, 'cake');
+    assert.strictEqual(p.el('notepad-selector').value, 'b');
 });

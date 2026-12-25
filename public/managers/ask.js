@@ -8,7 +8,7 @@
 const READS = { note: 20000, turn: 8000, turns: 12, bytes: 90000 };
 
 export class AskManager {
-    constructor({ fetchWithPin, getNote, addToNote, setNote, editor }) {
+    constructor({ fetchWithPin, getNote, addToNote, setNote }) {
         Object.assign(this, { fetchWithPin, getNote, addToNote, setNote });
         this.enabled = false;
         this.history = [];
@@ -26,8 +26,6 @@ export class AskManager {
             if (e.key === 'Escape') { e.stopPropagation(); this.input.blur(); }
         });
         this.input.addEventListener('input', () => this.fit());
-        // Undo restores the note as it was, so it stops being offered once the note is typed in.
-        editor.addEventListener('input', () => { if (!this.applying && this.undoTo != null) this.showStatus(''); });
     }
 
     enable() {
@@ -43,8 +41,25 @@ export class AskManager {
         this.input.style.height = `${Math.min(this.input.scrollHeight, 144)}px`;
     }
 
+    // Undo puts back one note as it was before the answer, so it ends with a change of note or of its text.
+    noteChanged() {
+        if (!this.undo || this.applying) return;
+        const { id, content } = this.getNote();
+        if (id !== this.undo.id || content !== this.undo.after) this.showStatus('');
+    }
+
+    undoAnswer() {
+        this.noteChanged();
+        if (!this.undo) return;
+        const { before } = this.undo;
+        this.applying = true;
+        try { this.setNote(before); } finally { this.applying = false; }
+        this.showStatus('Undone');
+        setTimeout(() => this.status.textContent === 'Undone' && this.showStatus(''), 2000);
+    }
+
     showStatus(text, { kind = '', action = null } = {}) {
-        this.undoTo = null;
+        this.undo = null;
         this.status.replaceChildren();
         this.status.hidden = !text;
         this.status.className = `ask-status ${kind}`.trim();
@@ -99,9 +114,9 @@ export class AskManager {
             this.history.push({ role: 'user', content: prompt }, { role: 'assistant', content: `MODE: ${data.mode}\n${data.text}` });
 
             this.showStatus(`${replace ? 'Rewrote' : 'Added to'} ${note.name}`, {
-                action: { label: 'Undo', run: () => { this.applying = true; this.setNote(before); this.applying = false; this.showStatus('Undone'); setTimeout(() => this.status.textContent === 'Undone' && this.showStatus(''), 2000); } },
+                action: { label: 'Undo', run: () => this.undoAnswer() },
             });
-            this.undoTo = before;
+            this.undo = { id: note.id, before, after: this.getNote().content };
         } catch (err) {
             this.showStatus(err.message || 'Ask could not answer', {
                 kind: 'is-error',

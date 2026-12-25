@@ -1,5 +1,7 @@
+import { textMark } from './operations.js';
+
 export class CollaborationManager {
-    constructor({ userId, userColor, currentNotepadId, operationsManager, editor, onNotepadChange, onPadSaved, onPadDeleted, onRemoteText,
+    constructor({ userId, userColor, currentNotepadId, operationsManager, editor, onNotepadChange, onPadSaved, onPadDeleted, onRemoteText, hasUnsent,
             onUserDisconnect, onCursorUpdate, settingsManager, toaster
         })
     {
@@ -12,6 +14,7 @@ export class CollaborationManager {
         this.onPadSaved = onPadSaved;
         this.onPadDeleted = onPadDeleted;
         this.onRemoteText = onRemoteText;
+        this.hasUnsent = hasUnsent;
         this.onUserDisconnect = onUserDisconnect;
         this.onCursorUpdate = onCursorUpdate;
         this.settingsManager = settingsManager;
@@ -114,9 +117,6 @@ export class CollaborationManager {
             if (data.type === 'cursor' && data.notepadId === this.currentNotepadId) {
                 this.handleCursorUpdate(data);
             }
-            else if (data.type === 'ack') {
-                this.handleOperationAck(data);
-            }
             else if (data.type === 'operation' && data.notepadId === this.currentNotepadId) {
                 this.handleRemoteOperation(data);
             }
@@ -173,100 +173,32 @@ export class CollaborationManager {
         this.onCursorUpdate(data.userId, data.position, data.color);
     }
 
-    // Handle operation acknowledgments from the server
-    handleOperationAck(data) {
-        if (this.DEBUG) {
-            console.log('Operation acknowledged:', data.operationId);
-        }
-        this.operationsManager.handleOperationAck(data.operationId, data.serverVersion);
+    // Another person's typing, shown before it is saved. It goes in only when this page holds the very text it was
+    // typed in and nothing unsent; otherwise the text stays as it is and gets the change once it is saved
+    // (onPadSaved, or the answer to this page's own save).
+    handleRemoteOperation({ userId, operation }) {
+        if (userId === this.userId || this.isReceivingUpdate || this.hasUnsent()) return;
+        const { editor } = this, text = editor.value;
+        if (!operation.before || operation.before !== textMark(text)) return;
+        const next = this.operationsManager.applyOperation(operation, text);
+        if (operation.after !== textMark(next)) return;
+
+        // The cursor stays at the same words
+        const { position, type } = operation, { length } = operation.text;
+        const moved = (at) => at <= position ? at : type === 'insert' ? at + length : Math.max(position, at - length);
+        const start = moved(editor.selectionStart), end = moved(editor.selectionEnd);
+        editor.value = next;
+        editor.setSelectionRange(start, end);
+        this.onRemoteText();
+        this.updateLocalCursor();
     }
 
-    // Handle operations from other users
-    handleRemoteOperation(data) {
-        if (data.userId !== this.userId) {
-            if (this.DEBUG) {
-                console.log('Applying remote operation:', data.operation);
-            }
-            this.isReceivingUpdate = true;
-            
-            // Transform operation against pending operations
-            let operation = data.operation;
-            const pendingOps = this.operationsManager.getPendingOperations();
-            
-            for (const pending of pendingOps) {
-                const transformed = this.operationsManager.transformOperation(operation, pending);
-                if (transformed) {
-                    operation = transformed;
-                } else {
-                    if (this.DEBUG) {
-                        console.log('Operation was nullified by transformation');
-                    }
-                    this.isReceivingUpdate = false;
-                    return;
-                }
-            }
-            
-            // Save current cursor position
-            const currentPos = this.editor.selectionStart;
-            const currentEnd = this.editor.selectionEnd;
-            
-            // Apply the operation
-            this.editor.value = this.operationsManager.applyOperation(operation, this.editor.value);
-            
-            // Adjust cursor position based on operation type and position
-            let newPos = currentPos;
-            let newEnd = currentEnd;
-            
-            if (operation.type === 'insert') {
-                if (operation.position < currentPos) {
-                    newPos += operation.text.length;
-                    newEnd += operation.text.length;
-                }
-            } else if (operation.type === 'delete') {
-                if (operation.position < currentPos) {
-                    newPos = Math.max(operation.position, 
-                        currentPos - operation.text.length);
-                    newEnd = Math.max(operation.position, 
-                        currentEnd - operation.text.length);
-                }
-            }
-            
-            // Restore adjusted cursor position
-            this.editor.setSelectionRange(newPos, newEnd);
-            
-            this.isReceivingUpdate = false;
-            this.onRemoteText();
-            this.updateLocalCursor();
-        }
-    }
-
-    // Send an operation to the server. A retry goes out for the pad it was typed in, not the one open by then.
-    sendOperation(operation, notepadId = this.currentNotepadId) {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN && !this.isReceivingUpdate) {
-            if (this.DEBUG) {
-                console.log('Sending operation:', operation);
-            }
-            
-            this.ws.send(JSON.stringify({
-                type: 'operation',
-                operation,
-                notepadId,
-                userId: this.userId
-            }));
-
-            // Set up retry if no acknowledgment received
-            const retryTimeout = setTimeout(() => {
-                if (this.operationsManager.pendingOperations.has(operation.id)) {
-                    if (this.DEBUG) {
-                        console.log('Operation not acknowledged, retrying:', operation.id);
-                    }
-                    this.sendOperation(operation, notepadId);
-                }
-            }, 3000); // Retry after 3 seconds
-
-            // Store retry timeout with the operation
-            operation.retryTimeout = retryTimeout;
-        }
+    // Send an operation to the other pages. `text` is what it was made on. One that gets lost is not sent again:
+    // the save that follows brings the words.
+    sendOperation(operation, text) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        const after = textMark(this.operationsManager.applyOperation(operation, text));
+        this.tell({ type: 'operation', operation: { ...operation, before: textMark(text), after }, notepadId: this.currentNotepadId, userId: this.userId });
     }
 
     // Update local cursor position

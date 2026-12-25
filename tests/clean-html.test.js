@@ -46,6 +46,8 @@ test('what Markdown shows is left as it was', async () => {
         el('div', { class: 'markdown-alert markdown-alert-tip' }, el('p', { class: 'markdown-alert-title' }, el('svg', { viewBox: '0 0 16 16', class: 'octicon octicon-info' }, el('path', { d: 'M0 8' })), 'Tip')),
         el('details', { open: '' }, el('summary', {}, 'more'), 'text'), el('ol', { start: '3' }, el('li', {}, 'c')),
     ]) assert.strictEqual(await clean(same), show(same));
+    // Links inside the pad still find their heading, under a name that is no part of the app's.
+    assert.strictEqual(await clean(el('h2', { id: 'trip' }, 'Trip'), el('a', { href: '#trip' }, 'Jump')), '<h2 id="pad-trip">Trip</><a href="#pad-trip">Jump</>');
     assert.strictEqual(await clean(el('li', {}, el('input', { checked: '', disabled: '', type: 'checkbox' }), ' done')), '<li><input checked="" type="checkbox" disabled=""></> done</>');
 });
 

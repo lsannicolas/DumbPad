@@ -41,8 +41,10 @@ export function copyClean(from, to, doc, base) {
         for (const name of drawing ? SVG_ATTRIBUTES[tag] : [...EVERYWHERE, ...(ATTRIBUTES[tag] || [])]) {
             const value = node.getAttribute(name);
             if (value === null || ((name === 'href' || name === 'src') && !safeUrl(value, tag, base))) continue;
-            copy.setAttribute(name, value);
+            // A heading's anchor gets a name of its own, so it cannot be taken for a part of the app.
+            copy.setAttribute(name, name === 'href' && value.startsWith('#') ? `#pad-${value.slice(1)}` : value);
         }
+        if (/^h[1-6]$/.test(tag) && node.getAttribute('id')) copy.setAttribute('id', `pad-${node.getAttribute('id')}`);
         const classes = (node.getAttribute('class') || '').split(/\s+/).filter((c) => CLASSES.test(c));
         if (classes.length) copy.setAttribute('class', classes.join(' '));
         if (tag === 'input') { copy.setAttribute('type', 'checkbox'); copy.setAttribute('disabled', ''); }

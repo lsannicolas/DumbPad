@@ -8,6 +8,9 @@ const PAUSE = 300;            // a save goes out this long after the last key
 const LONGEST_WAIT = 30000;   // a failed save is tried again after 2 s, doubling up to this
 const plain = (text) => text.replace(/\r\n?/g, '\n');   // as a textarea holds it
 
+// What the server holds, as the text to type on.
+const onServer = (content, version) => ({ text: plain(content), version, stored: plain(content) });
+
 // An id the page picks for a new pad, so a request sent twice still makes one pad.
 export const newPadId = () => `${Date.now()}${Math.floor(Math.random() * 1e6).toString().padStart(6, '0')}`;
 
@@ -19,6 +22,7 @@ export class PadSaver {
     //   busy(id)                true while the text of this pad must not be replaced (letters being composed)
     //   saved(id)               all words of this pad are on the server
     //   failed(draft, tooLong)  said once, until a save works again
+    //   full()                  the browser has no room to keep unsent words; said once, until it has again
     //   joined(draft)           another device's changes were added to the words typed here
     //   gone(draft)             the pad was deleted; answer true to keep the words in a new one
     //   left(id)                its words were given up
@@ -26,9 +30,10 @@ export class PadSaver {
     constructor({ ask, storage, on, page }) {
         Object.assign(this, { ask, storage, on, page });
         this.drafts = new Map();
-        this.waiting = [];      // drafts of other pages for a pad that has one already; each takes its turn
-        this.base = null;       // the server's text of the pad on screen: { id, text, version }
-        this.heardFrom = null;  // the pad on screen, once another device's typing has come in live since it was opened
+        this.waiting = [];      // { id, key } of other pages' drafts for a pad that has one already; each takes its turn
+        // The text that new words are typed on: { id, text, version, stored }. text is the server's, or that with another
+        // device's live typing on top; then version is null, and stored still has the server's.
+        this.base = null;
     }
 
     has(id) { return this.drafts.has(id); }
@@ -42,8 +47,7 @@ export class PadSaver {
 
     // A pad came from the server and goes on screen. Answers the text to show: words not sent yet win, and are sent.
     open(id, { content, version }) {
-        this.base = { id, text: plain(content), version };
-        this.heardFrom = null;
+        this.base = { id, ...onServer(content, version) };
         const d = this.drafts.get(id);
         if (!d) return this.base.text;
         this.send(d);
@@ -53,18 +57,18 @@ export class PadSaver {
     typed(id, name, text, pause = PAUSE) {
         let d = this.drafts.get(id);
         if (!d) {
-            const { text: was, version } = this.base;
-            this.drafts.set(id, d = { id, name, base: { text: was, version }, sent: [] });
+            const { id: _, ...base } = this.base;
+            this.drafts.set(id, d = { id, name, base, sent: [] });
         }
         d.text = text;
         this.soon(d, pause);
         this.on.state();
     }
 
-    // Another device's typing was just put in the text on screen.
-    heard(id, name, text) {
-        this.heardFrom = id;
-        if (this.has(id)) this.typed(id, name, text);
+    // Another device's typing was just put in the text on screen, where nothing is unsent. Saving it stays that
+    // device's work: each page saves only the words typed in it, so none are saved twice.
+    heard(id, text) {
+        this.base = { id, text, version: null, stored: this.base.stored };
     }
 
     // Leaving the pad or the page: do not wait for the pause.
@@ -99,7 +103,8 @@ export class PadSaver {
         const d = this.drafts.get(id) || { id, name, base: {}, sent: [] };
         this.drafts.set(id, d);
         d.text = text;
-        d.keep = { id: newPadId(), name: why === 'gone' ? name : `${name.slice(0, 80)} (copy)`, why, was: name };
+        // content stays as it is here, however often it is sent, so that what others then change in the new pad stands out.
+        d.keep = { id: newPadId(), name: why === 'gone' ? name : `${name.slice(0, 80)} (copy)`, content: text, why, was: name };
         return this.send(d);
     }
 
@@ -107,37 +112,58 @@ export class PadSaver {
     restore() {
         const keys = Array.from({ length: this.storage?.length || 0 }, (_, i) => this.storage.key(i)).filter((k) => k.startsWith(KEY));
         for (const key of keys) {
-            let d;
-            try { d = JSON.parse(this.storage.getItem(key)); } catch { continue; }
-            if (typeof d?.text !== 'string' || !d.id) continue;
-            if (this.drafts.has(d.id)) this.waiting.push({ key, d }); else this.adopt({ key, d });
+            const id = this.read(key)?.d.id;
+            if (id && this.drafts.has(id)) this.waiting.push({ id, key }); else if (id) this.adopt(key);
         }
     }
-    adopt({ key, d }) {
-        const draft = { ...d, base: d.base || {}, sent: [] };
-        this.drafts.set(d.id, draft);
-        if (this.store(draft) && key !== this.key(d.id)) this.storage.removeItem(key);
+    read(key) {
+        const raw = this.storage.getItem(key);
+        try {
+            const d = JSON.parse(raw);
+            return typeof d?.text === 'string' && d.id ? { raw, d } : null;
+        } catch { return null; }
+    }
+    // Reads it only now: its page may have written newer words since, or saved them and removed it.
+    adopt(key) {
+        const found = this.read(key);
+        if (!found) return null;
+        const draft = { ...found.d, base: found.d.base || {}, sent: [], from: { key, raw: found.raw } };
+        this.drafts.set(draft.id, draft);
+        this.store(draft);
         return draft;
+    }
+    // The draft this one was read from can go, unless its page has written another one there since.
+    release(d) {
+        if (d.from && d.from.key !== this.key(d.id) && this.storage.getItem(d.from.key) === d.from.raw) this.storage.removeItem(d.from.key);
+        d.from = null;
     }
 
     key(id) { return `${KEY}${this.page}:${id}`; }
     store(d) {
-        const { id, name, text, base, keep } = d;
+        const { id, name, text, base: { text: was, version }, keep } = d;
         // A very long pad may only fit without the text it grew from.
-        for (const from of [base, { version: base.version }]) {
-            try { this.storage.setItem(this.key(id), JSON.stringify({ id, name, text, base: from, keep })); return true; } catch { /* full */ }
+        for (const base of [{ text: was, version }, { version }]) {
+            try { this.storage.setItem(this.key(id), JSON.stringify({ id, name, text, base, keep })); } catch { continue; }
+            this.release(d);
+            this.full = false;
+            return;
         }
-        return false;
+        if (!this.full) this.on.full();
+        this.full = true;
     }
     drop(d) {
         clearTimeout(d.timer);
         this.drafts.delete(d.id);
         this.storage?.removeItem(this.key(d.id));
-        const next = this.on.busy(d.id) ? -1 : this.waiting.findIndex((w) => w.d.id === d.id);
-        if (next < 0) return;
-        const draft = this.adopt(this.waiting.splice(next, 1)[0]);
-        this.on.text(draft.id, draft.text);
-        this.send(draft);
+        this.release(d);
+        while (!this.on.busy(d.id)) {
+            const next = this.waiting.findIndex((w) => w.id === d.id);
+            if (next < 0) return;
+            const draft = this.adopt(this.waiting.splice(next, 1)[0].key);
+            if (!draft) continue;
+            this.on.text(draft.id, draft.text);
+            return void this.send(draft);
+        }
     }
 
     soon(d, ms) {
@@ -151,8 +177,9 @@ export class PadSaver {
         this.store(d);
         if (d.sending) return d.sending;
         const { text, keep } = d;
+        if (keep && d.tooLong) keep.content = text;   // refused, so there is no pad with the longer text
         const asked = keep
-            ? this.ask('POST', '/api/notepads', { id: keep.id, name: keep.name, content: text })
+            ? this.ask('POST', '/api/notepads', { id: keep.id, name: keep.name, content: keep.content })
             : this.ask('POST', `/api/notes/${encodeURIComponent(d.id)}`, { content: text, base: d.base.version ?? null });
         d.sending = asked.then(async (answer) => {
             d.sending = null;
@@ -165,23 +192,27 @@ export class PadSaver {
 
     async answered(d, text, keep, { status, data }) {
         if (d.keep !== keep) return this.soon(d, 0);   // it is to go to a new pad since: what became of this save no longer matters
-        if (keep ? status === 200 && data?.id : status === 200 && data?.success) {
+        const readable = typeof data?.content === 'string' && data.version;   // an answer can be cut short on the way
+        if (keep ? status === 200 && data?.id && readable : status === 200 && data?.success) {
             Object.assign(d, { failed: false, tooLong: false, wait: 0, sent: [] });
             const from = d.id;
             if (keep) {
+                const made = onServer(data.content, data.version);
                 this.drop(d);
-                Object.assign(d, { id: data.id, name: data.name, keep: undefined, base: { text: plain(data.content ?? ''), version: data.version } });
-                if (this.base?.id === from) this.base = { id: d.id, ...d.base };
-                if (d.text !== d.base.text) { this.drafts.set(d.id, d); this.soon(d, 0); this.store(d); }
-                return this.on.moved(from, { id: data.id, name: data.name }, keep);
+                Object.assign(d, { id: data.id, name: data.name, keep: undefined, base: { text: plain(keep.content), version: null } });
+                this.drafts.set(d.id, d);
+                if (this.base?.id === from) this.base = { id: d.id, ...made };
+                const told = this.on.moved(from, { id: data.id, name: data.name }, keep);
+                this.join(d, made);   // the answer to an earlier try may have been lost, and the pad changed elsewhere since
+                return told;
             }
-            d.base = { text, version: data.version };
+            d.base = onServer(text, data.version);
             if (this.base?.id === from) this.base = { id: from, ...d.base };
             if (d.text !== text) { this.store(d); return this.soon(d, PAUSE); }
             this.on.saved(from);
             return this.drop(d);
         }
-        if (status === 409) return this.join(d, { text: plain(data.content), version: data.version });
+        if (status === 409 && readable) return this.join(d, onServer(data.content, data.version));
         if (status === 410) {
             if (await this.on.gone(d)) return void this.keep(d.id, d.name, d.text);
             this.drop(d);
@@ -201,14 +232,16 @@ export class PadSaver {
     // The pad on the server is not the one these words were typed on.
     join(d, theirs) {
         if (this.on.busy(d.id)) return this.soon(d, 1000);
-        const mine = d.text, known = d.sent.includes(theirs.text);
-        const text = known ? mine : typeof d.base.text === 'string' ? merge(d.base.text, mine, theirs.text, this.heardFrom === d.id) : null;
+        const mine = d.text, { base } = d, known = d.sent.includes(theirs.text);
+        // Only live typing that its own device has not saved yet sets the two apart.
+        const early = base.stored === theirs.text;
+        const text = known ? mine : (typeof base.text === 'string' ? merge(base.text, mine, theirs.text) : null) ?? (early ? mine : null);
         if (text === null) return void this.keep(d.id, d.name, mine, 'changed');
         Object.assign(d, { text, base: theirs, sent: [], failed: false });
         if (this.base?.id === d.id) this.base = { id: d.id, ...theirs };
         if (text !== mine) this.on.text(d.id, text);
         if (text === theirs.text) return this.drop(d);
-        if (text !== mine) this.on.joined(d);
+        if (text !== mine && !early) this.on.joined(d);
         return void this.send(d);
     }
 }

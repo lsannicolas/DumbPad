@@ -56,7 +56,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let selectTurn = 0; // Counts pad changes, so a slow pad that was asked for earlier does not come up late
     let previousEditorValue = editor.value;
     let currentNotepads = []; // Global array to hold current notepads list
-    let isHandlingTabOperation = false; // Flag to prevent input event interference with tab operations
+    let dialogPad = null; // { id, name } of the pad the rename or delete box was opened for
 
     // Initialize managers
     const operationsManager = new OperationsManager();
@@ -100,10 +100,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         onPadSaved: (id) => { if (id === currentNotepadId) refreshPad(); },
         onPadDeleted: (id) => { if (id === currentNotepadId) currentPadGone(); else refreshList(); },
         onRemoteText: () => {
-            previousEditorValue = editor.value;
-            padSaver.heard(currentNotepadId, currentNotepadName, editor.value);
-            previewManager.updatePreviewIfActive(editor.value);
+            padSaver.heard(currentNotepadId, editor.value);
+            textReplaced();
         },
+        hasUnsent: () => padSaver.has(currentNotepadId),
         onUserDisconnect: (disconnectedUserId) => cursorManager.handleUserDisconnection(disconnectedUserId),
         onCursorUpdate: (remoteUserId, position, color) => cursorManager.updateCursorPosition(remoteUserId, position, color),
         settingsManager,
@@ -130,6 +130,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     : here ? 'Not saved: check your connection' : `"${name}" is not saved yet. It is kept here and sent when the connection is back.`;
                 toaster.show(message, 'error', false, here && !tooLong ? 4000 : 8000);
             },
+            full: () => toaster.show('There is no room here to keep unsent words. Leave this page open until they are saved.', 'error', false, 8000),
             joined: ({ name }) => toaster.show(`"${name}" was also changed on another device. Both changes are kept.`, 'success', false, 6000),
             gone: ({ name }) => askToKeep(name),
             left: (id) => { if (id === currentNotepadId) openAnotherPad(); },
@@ -142,11 +143,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     saveUndoStack(undoStack);
                     saveRedoStack(redoStack);
                     updateUrlWithNotepad(pad.name);
+                    padChanged();
                 }
                 toaster.show(why === 'gone' ? `Your words are now in "${pad.name}".`
                     : `${here ? 'This pad' : `"${was}"`} was also changed on another device. Your version is now in "${pad.name}".`, 'success', false, 8000);
                 if (why === 'gone') collaborationManager.tellDeleteReverted(from, was);
-                else collaborationManager.tell({ type: 'notepad_change' });
+                else for (const news of [{ type: 'notepad_change' }, { type: 'update', notepadId: from }]) collaborationManager.tell(news);
                 await refreshList();
             },
         },
@@ -156,7 +158,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     // autosave see it like typing.
     const askManager = new AskManager({
         fetchWithPin,
-        editor,
         getNote: () => ({
             id: currentNotepadId,
             content: editor.value,
@@ -267,7 +268,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         try {
             const response = await fetchWithPin(url, {
                 method,
-                ...(text && { headers: { 'Content-Type': 'application/json' }, body: text }),
+                headers: { 'X-Pad-Versions': '1', ...(text && { 'Content-Type': 'application/json' }) }, // This page saves with a base
+                ...(text && { body: text }),
                 signal: AbortSignal.timeout?.(30000 + Math.round((text?.length || 0) / 20)), // A long pad takes a while on a slow line
             });
             return { status: response.status, data: await response.json().catch(() => null) };
@@ -367,21 +369,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     let startTimer, wantedNotepadId, startFailed = false;
     const startPads = oneAtATime(async () => {
         clearTimeout(startTimer);
+        if (currentNotepadId) return;
+        let turn = selectTurn;
         const data = await refreshList();
-        if (data) {
+        if (data && turn === selectTurn) {
             wantedNotepadId ??= handleQueryParameterSelection(currentNotepads, data['note_history']);
             const pad = currentNotepads.find(np => np.id === wantedNotepadId) || currentNotepads.at(-1);
             if (pad) {
                 notepadSelector.value = pad.id;
+                turn++;
                 await selectNotepad(pad.id, { quiet: startFailed });
             }
         }
-        if (currentNotepadId) { startFailed = false; return; }
+        if (currentNotepadId) return;
+        startTimer = setTimeout(startPads, 5000);
+        if (turn !== selectTurn) return; // Another pad was picked meanwhile, and is on its way
         if (!data && !startFailed) toaster.show('Could not load your pads. Check your connection.', 'error', false, 6000);
         startFailed = true;
         notepadSelector.selectedIndex = -1; // So that any pad can be picked meanwhile
         showSaveState();
-        startTimer = setTimeout(startPads, 5000);
     });
 
     // The pad on screen was deleted or given up: open another one, or none.
@@ -389,6 +395,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentNotepadId = collaborationManager.currentNotepadId = null;
         editor.readOnly = true;
         setEditorText('');
+        padChanged();
         wantedNotepadId = '';
         await startPads();
     }
@@ -430,25 +437,51 @@ document.addEventListener('DOMContentLoaded', async () => {
         editor.value = text;
         if (document.activeElement === editor) editor.setSelectionRange(moved(selectionStart), moved(selectionEnd));
         editor.scrollTop = scrollTop;
+        textReplaced();
+    }
+
+    // The editor now holds text that was not typed here.
+    function textReplaced() {
         previousEditorValue = editor.value;
         // The steps to undo are places in the old text.
         if (currentNotepadId) {
             saveUndoStack(undoStack = []);
             saveRedoStack(redoStack = []);
         }
+        askManager.noteChanged();
         previewManager.updatePreviewIfActive(editor.value);
+    }
+
+    // The person changed the text: keep the words first, then show the change to the other pages and make it a step to undo.
+    function textTyped() {
+        debouncedSave(editor.value);
+        let text = previousEditorValue;
+        const operations = operationsManager.operationsBetween(text, editor.value, userId);
+        previousEditorValue = editor.value;
+        for (const operation of operations) {
+            collaborationManager.sendOperation(operation, text);
+            text = operationsManager.applyOperation(operation, text);
+            undoStack.push(getInverseOperation(operation));
+        }
+        if (operations.length) {
+            saveUndoStack(undoStack);
+            saveRedoStack(redoStack = []);
+        }
+        previewManager.updatePreviewIfActive(editor.value);
+        collaborationManager.updateLocalCursor();
+    }
+
+    // Another pad is on screen, or none: a box that asked about the one before must not act on this one.
+    function padChanged() {
+        dialogPad = null;
+        for (const modal of [renameModal, deleteModal]) modal.classList.remove('visible');
+        askManager.noteChanged();
     }
 
     // Helper function to handle tab indentation
     function handleTabIndentation(textarea, start, end, value) {
-        isHandlingTabOperation = true;
-        let blockStart, blockEnd, originalText, replacementText;
         if (start === end) {
             // No selection: insert two spaces at cursor position
-            blockStart = start;
-            blockEnd = end;
-            originalText = '';
-            replacementText = '  ';
             textarea.setRangeText('  ', start, end, 'end');
             textarea.setSelectionRange(start + 2, start + 2);
         } else {
@@ -459,82 +492,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (let i = startLine; i <= endLine; i++) {
                 lines[i] = '  ' + lines[i];
             }
-            replacementText = lines.slice(startLine, endLine + 1).join('\n');
-            // Find the actual start and end positions of the selected lines
-            blockStart = value.lastIndexOf('\n', start - 1) + 1;
-            blockEnd = end === value.length ? value.length : (value.indexOf('\n', end) === -1 ? value.length : value.indexOf('\n', end));
-            originalText = value.substring(blockStart, blockEnd);
-            textarea.setSelectionRange(blockStart, blockEnd);
-            textarea.setRangeText(replacementText, blockStart, blockEnd, 'end');
+            replaceLines(textarea, start, end, value, lines.slice(startLine, endLine + 1).join('\n'));
             // Adjust selection
             const addedChars = (endLine - startLine + 1) * 2;
             textarea.setSelectionRange(start + 2, end + addedChars);
         }
-        // Send collaboration operations
-        if (originalText !== replacementText) {
-            if (originalText.length > 0) {
-                const deleteOp = operationsManager.createOperation(
-                    OperationType.DELETE,
-                    blockStart,
-                    originalText,
-                    userId
-                );
-                collaborationManager.sendOperation(deleteOp);
-            }
-            if (replacementText.length > 0) {
-                const insertOp = operationsManager.createOperation(
-                    OperationType.INSERT,
-                    blockStart,
-                    replacementText,
-                    userId
-                );
-                collaborationManager.sendOperation(insertOp);
-            }
-        }
-        previousEditorValue = textarea.value;
-        previewManager.updatePreviewIfActive(textarea.value);
-        debouncedSave(textarea.value);
-        setTimeout(() => { isHandlingTabOperation = false; }, 50);
+        textTyped();
     }
 
     // Helper function to handle shift+tab (unindent)
     function handleShiftTabIndentation(textarea, start, end, value) {
-        isHandlingTabOperation = true;
-        let blockStart, blockEnd, originalText, replacementText;
         if (start === end) {
             // No selection: remove indentation from current line
             const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-            const lineEnd = value.indexOf('\n', start);
-            const lineText = value.substring(lineStart, lineEnd === -1 ? value.length : lineEnd);
-            if (lineText.startsWith('  ')) {
-                blockStart = lineStart;
-                blockEnd = lineEnd === -1 ? value.length : lineEnd;
-                originalText = lineText;
-                replacementText = lineText.substring(2);
-                textarea.setSelectionRange(blockStart, blockEnd);
-                textarea.setRangeText(replacementText, blockStart, blockEnd, 'end');
+            if (value.startsWith('  ', lineStart)) {
+                textarea.setRangeText('', lineStart, lineStart + 2, 'end');
                 // Adjust cursor position
                 const newCursorPos = Math.max(lineStart, start - 2);
                 textarea.setSelectionRange(newCursorPos, newCursorPos);
-                // Send collaboration operations
-                if (originalText.length > 0) {
-                    const deleteOp = operationsManager.createOperation(
-                        OperationType.DELETE,
-                        blockStart,
-                        originalText,
-                        userId
-                    );
-                    collaborationManager.sendOperation(deleteOp);
-                }
-                if (replacementText.length > 0) {
-                    const insertOp = operationsManager.createOperation(
-                        OperationType.INSERT,
-                        blockStart,
-                        replacementText,
-                        userId
-                    );
-                    collaborationManager.sendOperation(insertOp);
-                }
             }
         } else {
             // Selection: remove indentation from all selected lines
@@ -546,42 +521,21 @@ document.addEventListener('DOMContentLoaded', async () => {
                     lines[i] = lines[i].substring(2);
                 }
             }
-            replacementText = lines.slice(startLine, endLine + 1).join('\n');
-            blockStart = value.lastIndexOf('\n', start - 1) + 1;
-            blockEnd = end === value.length ? value.length : (value.indexOf('\n', end) === -1 ? value.length : value.indexOf('\n', end));
-            originalText = value.substring(blockStart, blockEnd);
-            textarea.setSelectionRange(blockStart, blockEnd);
-            textarea.setRangeText(replacementText, blockStart, blockEnd, 'end');
+            replaceLines(textarea, start, end, value, lines.slice(startLine, endLine + 1).join('\n'));
             // Adjust selection
             const removedChars = (endLine - startLine + 1) * 2;
             const removedFromStart = lines[startLine].startsWith('  ') ? 2 : 0;
             const newStart = Math.max(0, start - removedFromStart);
             const newEnd = Math.max(newStart, end - removedChars);
             textarea.setSelectionRange(newStart, newEnd);
-            // Send collaboration operations
-            if (originalText.length > 0) {
-                const deleteOp = operationsManager.createOperation(
-                    OperationType.DELETE,
-                    blockStart,
-                    originalText,
-                    userId
-                );
-                collaborationManager.sendOperation(deleteOp);
-            }
-            if (replacementText.length > 0) {
-                const insertOp = operationsManager.createOperation(
-                    OperationType.INSERT,
-                    blockStart,
-                    replacementText,
-                    userId
-                );
-                collaborationManager.sendOperation(insertOp);
-            }
         }
-        previousEditorValue = textarea.value;
-        previewManager.updatePreviewIfActive(textarea.value);
-        debouncedSave(textarea.value);
-        setTimeout(() => { isHandlingTabOperation = false; }, 50);
+        textTyped();
+    }
+
+    // Puts new text in place of the whole lines that a selection touches
+    function replaceLines(textarea, start, end, value, text) {
+        const lineEnd = value.indexOf('\n', end);
+        textarea.setRangeText(text, value.lastIndexOf('\n', start - 1) + 1, lineEnd === -1 ? value.length : lineEnd, 'end');
     }
 
     // --- Session-based Undo/Redo per Notepad ---
@@ -642,67 +596,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     let redoStack = loadRedoStack();
 
     // Helper to get inverse operation
-    function getInverseOperation(operation, value) {
-        if (operation.type === OperationType.INSERT) {
-            return {
-                ...operation,
-                type: OperationType.DELETE,
-                text: operation.text,
-                position: operation.position
-            };
-        } else if (operation.type === OperationType.DELETE) {
-            return {
-                ...operation,
-                type: OperationType.INSERT,
-                text: operation.text,
-                position: operation.position
-            };
-        }
-        return null;
+    function getInverseOperation(operation) {
+        return { ...operation, type: operation.type === OperationType.INSERT ? OperationType.DELETE : OperationType.INSERT };
     }
 
-    // Undo handler
-    function handleUndo() {
-        undoStack = loadUndoStack();
-        redoStack = loadRedoStack();
-        if (undoStack.length === 0) return;
-        const operation = undoStack.pop();
-        // Apply the operation locally (undo)
-        editor.value = operationsManager.applyOperation(operation, editor.value);
-        previousEditorValue = editor.value;
-        previewManager.updatePreviewIfActive(editor.value);
+    function handleUndo() { step(undoStack, redoStack); }
+    function handleRedo() { step(redoStack, undoStack); }
+
+    // Takes the last step of one stack, and puts the way back on the other
+    function step(from, to) {
+        const operation = from.pop();
+        if (!operation) return;
+        const text = editor.value;
+        editor.value = previousEditorValue = operationsManager.applyOperation(operation, text);
         debouncedSave(editor.value);
-        // Push inverse to redo stack
-        const inverse = getInverseOperation(operation, editor.value);
-        if (inverse) {
-            redoStack.push(inverse);
-            saveRedoStack(redoStack);
-        }
+        previewManager.updatePreviewIfActive(editor.value);
+        to.push(getInverseOperation(operation));
         saveUndoStack(undoStack);
-        // Broadcast the actual operation being undone to remote users
-        collaborationManager.sendOperation(operation);
-    }
-
-    // Redo handler
-    function handleRedo() {
-        undoStack = loadUndoStack();
-        redoStack = loadRedoStack();
-        if (redoStack.length === 0) return;
-        const operation = redoStack.pop();
-        // Apply the operation locally (redo)
-        editor.value = operationsManager.applyOperation(operation, editor.value);
-        previousEditorValue = editor.value;
-        previewManager.updatePreviewIfActive(editor.value);
-        debouncedSave(editor.value);
-        // Push inverse to undo stack
-        const inverse = getInverseOperation(operation, editor.value);
-        if (inverse) {
-            undoStack.push(inverse);
-            saveUndoStack(undoStack);
-        }
         saveRedoStack(redoStack);
-        // Broadcast the actual operation being redone to remote users
-        collaborationManager.sendOperation(operation);
+        collaborationManager.sendOperation(operation, text);
     }
 
     function addEditorEventListeners() {
@@ -746,105 +658,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Handle text input events
         editor.addEventListener('input', (e) => {
-            // First: whatever goes wrong below, the words are kept. Letters still being composed wait for their word.
-            debouncedSave(e.target.value, collaborationManager.isReceivingUpdate ? 5000 : undefined);
-            if (collaborationManager.isReceivingUpdate) {
-                if (DEBUG) console.log('Ignoring input event during remote update');
-                return;
-            }
-            // Skip input handling if we're in the middle of a tab operation
-            if (isHandlingTabOperation) {
-                if (DEBUG) console.log('Ignoring input event during tab operation');
-                return;
-            }
-            const target = e.target;
-            const changeStart = target.selectionStart;
-            if (!e.inputType) { // Set by a tool, not typed: there is no single change to pass on
-                previousEditorValue = target.value;
-                previewManager.updatePreviewIfActive(target.value);
-                return;
-            }
-            // Handle different types of input
-            if (e.inputType.startsWith('delete')) {
-                const lengthDiff = previousEditorValue.length - target.value.length;
-                if (lengthDiff > 0) {
-                    let deletedContent;
-                    let deletePosition;
-                    if (e.inputType === 'deleteContentBackward') {
-                        deletePosition = changeStart;
-                        deletedContent = previousEditorValue.substring(deletePosition, deletePosition + lengthDiff);
-                    } else {
-                        deletePosition = changeStart;
-                        deletedContent = previousEditorValue.substring(deletePosition, deletePosition + lengthDiff);
-                    }
-                    const operation = operationsManager.createOperation(
-                        OperationType.DELETE,
-                        deletePosition,
-                        deletedContent,
-                        userId
-                    );
-                    // Only send operation, do not apply locally (browser already did)
-                    collaborationManager.sendOperation(operation);
-                    // Push inverse to undo stack
-                    const inverse = getInverseOperation(operation, target.value);
-                    if (inverse) {
-                        undoStack.push(inverse);
-                        saveUndoStack(undoStack);
-                    }
-                    redoStack = [];
-                    saveRedoStack(redoStack);
-                }
-            } else {
-                let insertedText;
-                let insertPosition = changeStart;
-                if (e.inputType === 'insertFromPaste') {
-                    const selectionDiff = previousEditorValue.length - target.value.length + e.data.length;
-                    if (selectionDiff > 0) {
-                        const deletePosition = changeStart - e.data.length;
-                        const deletedContent = previousEditorValue.substring(deletePosition, deletePosition + selectionDiff);
-                        const deleteOperation = operationsManager.createOperation(
-                            OperationType.DELETE,
-                            deletePosition,
-                            deletedContent,
-                            userId
-                        );
-                        collaborationManager.sendOperation(deleteOperation);
-                        // Push inverse to undo stack
-                        const inverse = getInverseOperation(deleteOperation, target.value);
-                        if (inverse) {
-                            undoStack.push(inverse);
-                            saveUndoStack(undoStack);
-                        }
-                        redoStack = [];
-                        saveRedoStack(redoStack);
-                        insertPosition = deletePosition;
-                    }
-                    insertedText = e.data;
-                } else if (e.inputType === 'insertLineBreak') {
-                    insertedText = '\n';
-                } else {
-                    insertedText = e.data || target.value.substring(changeStart - 1, changeStart);
-                }
-                const operation = operationsManager.createOperation(
-                    OperationType.INSERT,
-                    insertPosition - (e.inputType === 'insertFromPaste' ? 0 : insertedText.length),
-                    insertedText,
-                    userId
-                );
-                // Only send operation, do not apply locally (browser already did)
-                collaborationManager.sendOperation(operation);
-                // Push inverse to undo stack
-                const inverse = getInverseOperation(operation, target.value);
-                if (inverse) {
-                    undoStack.push(inverse);
-                    saveUndoStack(undoStack);
-                }
-                redoStack = [];
-                saveRedoStack(redoStack);
-            }
-            previousEditorValue = target.value;
-            previewManager.updatePreviewIfActive(target.value);
-            collaborationManager.updateLocalCursor();
+            // Letters still being composed wait for their word
+            if (collaborationManager.isReceivingUpdate) debouncedSave(e.target.value, 5000); else textTyped();
         });
     
         // Handle composition events (for IME input)
@@ -852,28 +667,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             collaborationManager.isReceivingUpdate = true;
         });
         
-        editor.addEventListener('compositionend', (e) => {
+        editor.addEventListener('compositionend', () => {
             collaborationManager.isReceivingUpdate = false;
-            const target = e.target;
-            const endPosition = target.selectionStart;
-            const composedText = e.data;
-            
-            if (composedText) {
-                const operation = operationsManager.createOperation(
-                    OperationType.INSERT,
-                    endPosition - composedText.length,
-                    composedText,
-                    userId
-                );
-                if (DEBUG) console.log('Created composition operation:', operation);
-                collaborationManager.sendOperation(operation);
-            }
-    
-            // Update markdown preview in real-time if in preview mode
-            previewManager.updatePreviewIfActive(target.value);
-        
-            debouncedSave(target.value);
-            collaborationManager.updateLocalCursor();
+            textTyped();
         });
     }
 
@@ -896,7 +692,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Rename notepad. Answers whether the server took the name.
     const renameNotepad = oneAtATime(async (newName) => {
-        const id = currentNotepadId;
+        const id = dialogPad?.id;
         if (!id) return false;
         const { status, data: result } = await ask('PUT', `/api/notepads/${encodeURIComponent(id)}`, { name: newName });
         if (status !== 200 || !result?.name) {
@@ -937,6 +733,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Keep the open pad's words; they go to the server after a pause in typing.
     function debouncedSave(content, pause) {
         if (currentNotepadId) padSaver.typed(currentNotepadId, currentNotepadName, content, pause);
+        askManager.noteChanged();
     }
 
     // Send what is waiting, for every pad, and catch up with what other devices saved.
@@ -949,7 +746,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Delete notepad
     const deleteNotepad = oneAtATime(async () => {
-        const id = currentNotepadId, name = currentNotepadName;
+        const { id, name } = dialogPad || {};
         if (!id) return;
         if (id === 'default') {
             toaster.show('Cannot delete the default notepad', 'error');
@@ -1075,7 +872,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         currentNotepadId = collaborationManager.currentNotepadId = id;
         currentNotepadName = name;
-        operationsManager.clearPendingOperations(); // They are places in the other pad's text
+        startFailed = false;
         editor.value = padSaver.open(id, data);
         editor.readOnly = false;
         previousEditorValue = editor.value;
@@ -1084,6 +881,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Load undo/redo stacks for the selected notepad
         undoStack = loadUndoStack(id);
         redoStack = loadRedoStack(id);
+        padChanged();
 
         editor.focus();
         notepadSelector.value = id;
@@ -1139,6 +937,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     
         renameNotepadBtn.addEventListener('click', () => {
             closeAllModals() // close any open modals
+            dialogPad = currentNotepadId && { id: currentNotepadId, name: currentNotepadName };
             renameInput.value = currentNotepadName;
             showModal(renameModal, renameInput);
         });
@@ -1174,6 +973,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 prependMessage.innerHTML = '<br/><strong>One or more Collaborators are connected<strong><br/>';
                 modalMessage.parentNode.insertBefore(prependMessage, modalMessage);
             }
+            dialogPad = currentNotepadId && { id: currentNotepadId, name: currentNotepadName };
             showModal(deleteModal, deleteCancel);
         });
         deleteCancel.addEventListener('click', () => {

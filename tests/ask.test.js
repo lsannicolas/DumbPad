@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const ai = require('../scripts/ai');
 
 // Just enough of a page for AskManager: elements that take listeners, children and properties.
-const element = () => ({ style: {}, children: [], addEventListener() {}, replaceChildren() { this.children = []; }, append(...c) { this.children.push(...c); } });
+const element = () => ({ style: {}, children: [], addEventListener(type, run) { this[type] = run; }, replaceChildren() { this.children = []; }, append(...c) { this.children.push(...c); } });
 
 // An AskManager over one note held in memory. `answer` stands in for /api/ai; `during` runs while Ask waits for it.
 async function page(content, answer, during = () => {}) {
@@ -14,13 +14,12 @@ async function page(content, answer, during = () => {}) {
     const note = { id: 'n1', name: 'Trip', content };
     const posts = [];
     const ask = new AskManager({
-        editor: element(),
         getNote: () => ({ ...note }),
         addToNote: (text) => { note.content += `\n\n${text.replace(/\s+$/, '')}`; },
         setNote: (text) => { note.content = text; },
         fetchWithPin: async (url, options) => { posts.push(options.body); during(note); return answer(); },
     });
-    return { ask, note, posts, status: () => els['ask-status'].children.map((c) => c.textContent).join(' ') };
+    return { ask, note, posts, press: (label) => els['ask-status'].children.find((c) => c.textContent === label).click(), status: () => els['ask-status'].children.map((c) => c.textContent).join(' ') };
 }
 const answers = (body, status = 200) => () => ({ ok: status < 300, status, json: async () => body });
 
@@ -73,6 +72,24 @@ test('a rewrite is written only over the exact text Ask was given', async () => 
     await p.ask.ask('make this a checklist');
     assert.strictEqual(p.note.content, '- [ ] milk');
     assert.strictEqual(p.status(), 'Rewrote Trip Undo');
+});
+
+test('Undo puts back only the note it was offered for, as the answer left it', async () => {
+    const asked = async () => { const p = await page('milk', answers({ mode: 'add', text: 'eggs' })); await p.ask.ask('add eggs'); return p; };
+    let p = await asked();
+    p.press('Undo');
+    assert.strictEqual(p.note.content, 'milk');
+    assert.strictEqual(p.status(), 'Undone');
+    for (const change of [{ id: 'n2', content: 'jobs' }, { content: 'milk\n\neggs, tea' }]) {
+        p = await asked();
+        Object.assign(p.note, change);
+        p.press('Undo');                          // even when the page did not say so
+        assert.strictEqual(p.note.content, change.content);
+        p = await asked();
+        Object.assign(p.note, change);
+        p.ask.noteChanged();
+        assert.strictEqual(p.status(), '');
+    }
 });
 
 test('the page posts only what Ask reads, however long the note and the earlier answers', async () => {
