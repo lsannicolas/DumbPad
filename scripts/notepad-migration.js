@@ -25,6 +25,13 @@ function sanitizeFilename(name) {
 }
 
 /**
+ * What two names have in common when they may be one file: some disks do not tell capitals, or two ways to write an accent, apart
+ * @param {string} name - A notepad name, or a filename without its ending
+ * @returns {string} - Only to compare with another one
+ */
+const fileKey = (name) => sanitizeFilename(name).normalize('NFC').toLowerCase();
+
+/**
  * Helper function to get file path for notepad (tries name-based first, falls back to ID-based)
  * @param {Object} notepad - The notepad object with id and name
  * @param {string} dataDir - The data directory path
@@ -162,6 +169,7 @@ async function migrateDefaultNotepad(dataDir) {
 
 module.exports = {
     sanitizeFilename,
+    fileKey,
     getNotepadFilePath,
     migrateNotepadFile,
     migrateAllNotepadsToNameBasedFiles,

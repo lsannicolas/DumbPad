@@ -1,10 +1,10 @@
 
 
 export default class SearchManager {
-  constructor(fetchWithPin, selectNotepad, closeModals) {
+  constructor(fetchWithPin, selectNotepad, windows) {
     this.fetchWithPin = fetchWithPin;
     this.selectNotepad = selectNotepad;
-    this.closeModals = closeModals;
+    this.windows = windows; // show(window, field) and hide(window), as for every other window
     this.found = null; // the answer on screen
     this.turn = 0;     // counts searches, so the answer to an older one is never shown
     this.query = "";
@@ -41,14 +41,17 @@ export default class SearchManager {
   }
 
   handleKeydown(e) {
-    if (this.searchModal.classList.contains("hidden")) return; // Prevent running when modal is closed
+    if (!this.searchModal.classList.contains("visible")) return; // Prevent running when modal is closed
     if (this.resultItems.length === 0) return;
 
     if (e.key ==="ArrowDown") this.selectedIndex = Math.min(this.selectedIndex + 1, this.resultItems.length - 1);
     else if (e.key === "ArrowUp") this.selectedIndex = Math.max(this.selectedIndex - 1, 0);
-    else if (e.key === "Enter" && this.selectedIndex >= 0) this.openNotepad(this.resultItems[this.selectedIndex].dataset.id);
-    else if (e.key === "Enter" && this.selectedIndex === -1) this.openNotepad(this.resultItems[0].dataset.id); // opens the first item by default
-    
+    else if (e.key === "Enter") {
+      e.preventDefault(); // The window closes at once, and this key must not press the button that gets the focus back
+      this.openNotepad(this.resultItems[Math.max(this.selectedIndex, 0)].dataset.id); // opens the first item by default
+      return;
+    }
+
     this.displayResults(this.found);
   }
 
@@ -85,20 +88,22 @@ export default class SearchManager {
   }
 
   async openNotepad(id) {
+    this.closeModal(); // First: the pad then takes the focus
     await this.selectNotepad(id);
-    this.closeModal();
   }
 
   openModal() {
-    this.closeModals(); // close any open modals
+    this.windows.show(this.searchModal, this.searchBox);
     this.clearResults();
     this.openSearchBtn.classList.add('active');
-    this.searchModal.classList.remove('hidden');
-    this.searchBox.focus();
   }
 
   closeModal() {
-    this.searchModal.classList.add('hidden');
+    this.windows.hide(this.searchModal);
+  }
+
+  // The window was closed, here or by another one that opened
+  closed() {
     this.openSearchBtn.classList.remove('active');
     this.searchBox.value = "";
     this.clearResults();
@@ -119,12 +124,7 @@ export default class SearchManager {
       searchSoon(e);
     });
     
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape")
-        this.closeModal();
-
-      this.handleKeydown(e);
-    });
+    document.addEventListener("keydown", (e) => this.handleKeydown(e));
 
     this.searchModal.addEventListener("click", (e) => {
       if (e.target.id === "search-modal") this.closeModal();

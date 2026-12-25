@@ -12,6 +12,7 @@ const { originValidationMiddleware, getCorsOptions, validateOrigin } = require('
 const { getHighlightLanguages } = require('./constants');
 const { 
     sanitizeFilename, 
+    fileKey,
     getNotepadFilePath, 
     migrateAllNotepadsToNameBasedFiles, 
     migrateDefaultNotepad 
@@ -153,7 +154,9 @@ if (TRUST_PROXY) {
 const corsOptions = getCorsOptions(BASE_URL);
 
 // Middleware setup
-app.use(cors(corsOptions));
+// Only /api: the answers to other websites vary by origin, and a file that does is not found again among those the page keeps.
+app.use('/api', cors(corsOptions));
+app.use(originValidationMiddleware);
 // A pad may be a few megabytes; everything else keeps the 100 KB default (the first parser to read a body wins).
 app.use(['/api/notes', '/api/notepads'], express.json({ limit: '5mb' }));
 app.use(express.json());
@@ -479,13 +482,17 @@ function secureCompare(a, b) {
     }
 }
 
-// Main app route with PIN & CORS check
-app.get('/', originValidationMiddleware, (req, res) => {
+// The page with the site's own title in it from the start: put in later, it would push the header's buttons aside
+const INDEX_PAGE = require('fs').readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')
+    .replace(/(<title[^>]*>|<div id="header-title"[^>]*>)[^<]*/g, (_, tag) => tag + SITE_TITLE.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+
+// Main app route with PIN check
+app.get('/', (req, res) => {
     const pin = process.env.DUMBPAD_PIN;
     
     // Skip PIN if not configured
     if (!pin || !isValidPin(pin)) {
-        return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+        return res.type('html').send(INDEX_PAGE);
     }
 
     // Check PIN cookie
@@ -497,7 +504,7 @@ app.get('/', originValidationMiddleware, (req, res) => {
         return res.redirect(`/login?redirect=${redirectParam}`);
     }
 
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    res.type('html').send(INDEX_PAGE);
 });
 
 // Serve the pwa/asset manifest
@@ -693,6 +700,34 @@ async function readPadList() {
 }
 const writePadList = (data) => writeWhole(NOTEPADS_FILE, JSON.stringify(data, null, 2));
 
+// A rename moves the pad's file and then writes the list, and the server may stop in between. So it is noted first, here,
+// and whatever reads the folder next ends it: a listed pad whose file is gone while the new one is there gets the new name.
+const RENAMING_FILE = path.join(DATA_DIR, '.renaming.json');
+const noteRename = (id, from, name) => writeWhole(RENAMING_FILE, JSON.stringify({ id, from, name }));
+// The rename is written, or undone. A note that stays all the same does no harm: there is nothing left to end.
+const forgetRename = () => fs.rm(RENAMING_FILE, { force: true }).catch((err) => console.error('Could not remove the note about a rename:', err));
+async function endRename() {
+    const note = await fs.readFile(RENAMING_FILE, 'utf8').catch((err) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+    });
+    if (note === null) return;
+    let renaming = null;
+    try { renaming = JSON.parse(note); } catch { /* said below */ }
+    if (!['id', 'from', 'name'].every((part) => typeof renaming?.[part] === 'string')) {
+        console.error('The note about the last rename is damaged and is removed');
+        return forgetRename();
+    }
+    const { id, from, name } = renaming, files = await fs.readdir(DATA_DIR), data = await readPadList();
+    const notepad = data.notepads.find(n => n.id === id), file = `${sanitizeFilename(name)}.txt`;
+    if (notepad && notepad.name !== name && !files.includes(from) && files.includes(file)) {
+        notepad.name = name;
+        await writePadList(data);
+        console.log(`Finished a rename that was cut short: ${from} -> ${file}`);
+    }
+    await forgetRename();
+}
+
 // A pad's text. A listed pad whose file is not there yet is empty; any other failure is an error, not an empty pad.
 const readPad = (filePath) => fs.readFile(filePath, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return '';
@@ -714,6 +749,7 @@ async function ensureDataDir() {
             console.log('Creating new notepads.json');
             await writePadList({ notepads: [{ id: 'default', name: 'Default Notepad' }] });
         }
+        await endRename();
 
         // Ensure default notepad file exists
         await migrateDefaultNotepad(DATA_DIR);
@@ -737,6 +773,12 @@ async function getNotepadsFromDir() {
         .filter(file => file.endsWith('.txt'))
         .map(file => path.parse(file).name); // Extract filename without extension
 
+    // A pad whose file is there, but in other capitals: the disk does not tell them apart, so that file is no other pad's.
+    const otherCapitals = new Set();
+    for (const name of notepads.map(notepad => sanitizeFilename(notepad.name)).filter(name => !txtFiles.includes(name))) {
+        if (await fs.access(path.join(DATA_DIR, `${name}.txt`)).then(() => true, () => false)) otherCapitals.add(fileKey(name));
+    }
+
     // Find new files that don't match existing notepad IDs or sanitized names
     const newNotepads = txtFiles.filter(txtFile => {
         // Check if this file matches any existing notepad by ID
@@ -748,12 +790,12 @@ async function getNotepadsFromDir() {
             return sanitizedName === txtFile;
         });
         
-        return !matchesId && !matchesSanitizedName;
-    }).map(txtFile => {
-        // Generate a unique name that doesn't conflict with existing notepads or default
-        const uniqueName = generateUniqueName(txtFile, notepads);
-        return { id: txtFile, name: uniqueName };
-    });
+        return !matchesId && !matchesSanitizedName && !otherCapitals.has(fileKey(txtFile));
+    }).reduce((added, txtFile) => {
+        // Generate a unique name that doesn't conflict with existing notepads, another file or default
+        const otherFiles = dataFiles.filter(file => fileKey(path.parse(file).name) !== fileKey(txtFile));
+        return [...added, { id: txtFile, name: generateUniqueName(txtFile, [...notepads, ...added], otherFiles) }];
+    }, []);
 
     if (newNotepads.length > 0) {
         notepadsData.notepads = [...notepads, ...newNotepads];
@@ -816,11 +858,11 @@ function generateUniqueName(desiredName, existingNotepads, files = []) {
     let uniqueName = desiredName;
     let counter = 1;
     
-    // Check if name already exists, would share another pad's file ("a/b" and "a:b") or take over one of `files`, or would
-    // conflict with default.txt
-    while (existingNotepads.some(notepad => sanitizeFilename(notepad.name) === sanitizeFilename(uniqueName)) ||
-           files.includes(`${sanitizeFilename(uniqueName)}.txt`) ||
-           sanitizeFilename(uniqueName).toLowerCase() === 'default') {
+    // Check if name already exists, would share another pad's file ("a/b" and "a:b", on some disks also "A" and "a") or
+    // take over one of `files`, or would conflict with default.txt
+    const taken = new Set(['default', ...existingNotepads.map(notepad => fileKey(notepad.name)),
+        ...files.filter(file => file.endsWith('.txt')).map(file => fileKey(path.parse(file).name))]);
+    while (taken.has(fileKey(uniqueName))) {
         uniqueName = `${desiredName}-${counter}`;
         counter++;
     }
@@ -963,7 +1005,9 @@ app.post('/api/notepads', async (req, res) => {
 app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
     try {
         const { id } = req.params;
-        const { name } = req.body;
+        const name = typeof req.body?.name === 'string' && req.body.name.trim();
+        if (!name) return res.status(400).json({ error: 'A notepad needs a name' });
+        await ensureDataDir(); // Ends an earlier rename before this one takes the place of its note
         const { data, notepad } = await findNotepadById(id);
         if (!notepad) {
             return res.status(404).json({ error: 'Notepad not found' });
@@ -985,11 +1029,13 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
         // Rename the file if needed (but skip for default notepad)
         if (shouldRenameFile) {
             try {
+                await noteRename(id, path.basename(currentFilePath), uniqueName);
                 await fs.rename(currentFilePath, newFilePath);
                 console.log(`Renamed notepad file: ${currentFilePath} -> ${newFilePath}`);
             } catch (err) {
                 console.warn(`Failed to rename file from ${currentFilePath} to ${newFilePath}:`, err);
                 // File rename failed - do not update the notepad name to maintain consistency
+                await forgetRename();
                 return res.status(500).json({ error: 'Failed to rename notepad file. Please try a different name.' });
             }
         }
@@ -999,9 +1045,13 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
             await writePadList(data);
         } catch (err) {
             // The list still has the old name, so the file must have it too
-            if (shouldRenameFile) await fs.rename(newFilePath, currentFilePath);
+            if (shouldRenameFile) {
+                await fs.rename(newFilePath, currentFilePath);
+                await forgetRename();
+            }
             throw err;
         }
+        if (shouldRenameFile) await forgetRename();
         indexNotepads(); // update searching index
         res.json({ ...notepad, nameChanged: uniqueName !== name });
     } catch (err) {
@@ -1113,6 +1163,7 @@ app.delete('/api/notepads/:id', (req, res) => oneAtATime(async () => {
             return res.status(400).json({ error: 'Cannot delete default notepad' });
         }
 
+        await ensureDataDir(); // Ends a rename that was cut short, or its file would stay and come back as a pad
         const { data, notepad } = await findNotepadById(id);
         console.log('Current notepads:', data.notepads);
         

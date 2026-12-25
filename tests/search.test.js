@@ -11,7 +11,7 @@ test('only the answer to the last search is shown, and each search asks the serv
     globalThis.document = { getElementById: (id) => ({ 'search-results': list, 'search-box': box })[id] || element(), createElement: element, addEventListener() {} };
     const { default: SearchManager } = await import(pathToFileURL(path.join(__dirname, '../public/managers/search.js')).href);
     const asked = [];
-    const search = new SearchManager((url) => new Promise((answer) => asked.push({ url, answer: (...ids) => answer({ json: async () => ({ results: ids.map((id) => ({ id, name: id, match: 'notepad' })) }) }) })), async () => {}, () => {});
+    const search = new SearchManager((url) => new Promise((answer) => asked.push({ url, answer: (...ids) => answer({ json: async () => ({ results: ids.map((id) => ({ id, name: id, match: 'notepad' })) }) }) })), async () => {}, { show() {}, hide: () => search.closed() });
     const shown = () => list.kids.map((li) => li.dataset.id);
     const [old, now] = [search.search('ca'), search.search('cake')];
     assert.match(asked[1].url, /query=cake&page=1$/);

@@ -1,12 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const { registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 // The page's own script, run on just enough of a page: elements that keep values, classes and listeners.
 const ROOT = path.join(__dirname, '..');
-registerHooks({ resolve: (name, context, next) => next(name === '/js/marked/marked.esm.js' ? pathToFileURL(path.join(ROOT, 'node_modules/marked/lib/marked.esm.js')).href : name, context) });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what) => { for (let i = 0; i < 300 && !what(); i++) await wait(10); assert.ok(what(), `never: ${what}`); };
 
@@ -19,7 +17,7 @@ function element() {
         fire: (type, more) => Promise.all((listeners[type] || []).map((run) => run({ target: el, preventDefault() {}, ...more }))),
         setAttribute: (k, v) => { el.attributes[k] = v; }, getAttribute: (k) => el.attributes[k] ?? null, removeAttribute() {},
         querySelector: () => null, querySelectorAll: () => [], appendChild: (c) => kids.push(c), append: (...c) => kids.push(...c), remove() {}, removeChild() {},
-        replaceChildren: (...c) => { el.options = c; }, setSelectionRange() {}, focus() {}, get kids() { return kids; },
+        replaceChildren: (...c) => { el.options = c; }, setSelectionRange() {}, focus() {}, show() {}, close() {}, get kids() { return kids; },
     };
     return el;
 }
@@ -109,6 +107,23 @@ test('a new pad or a new name that failed says so and changes nothing', async ()
     await p.el('rename-confirm').fire('click');
     assert.ok(!p.el('rename-modal').classList.contains('visible'));
     assert.strictEqual(p.pads[0].name, 'Dinner');
+});
+
+test('the Enter that opens a window does not submit it, a new one does', async () => {
+    const p = await open(), shown = (id) => p.el(id).classList.contains('visible');
+    const named = () => p.pads[0].name;
+    for (const [button, field, box] of [['rename-notepad', 'rename-input', 'rename-modal'], ['settings-button', 'settings-remote-connection-messages', 'settings-modal']]) {
+        await p.el(button).fire('click');
+        p.el('rename-input').value = 'Dinner';
+        await p.el(field).fire('keydown', { key: 'Enter', repeat: true });
+        await p.el(field).fire('keydown', { key: 'Enter', isComposing: true });
+        await p.el(field).fire('keyup', { key: 'Enter' });
+        assert.ok(shown(box), `${box} stays open`);
+        assert.deepStrictEqual([named(), p.said()], [button === 'rename-notepad' ? 'Default' : 'Dinner', button === 'rename-notepad' ? [] : ['Renamed notepad']]);
+        await p.el(field).fire('keydown', { key: 'Enter' });
+        assert.ok(!shown(box), `${box} is done`);
+    }
+    assert.deepStrictEqual([named(), p.said()], ['Dinner', ['Renamed notepad', 'Settings Saved']]);
 });
 
 test('two quick taps on New make one pad', async () => {

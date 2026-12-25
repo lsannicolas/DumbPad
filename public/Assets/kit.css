@@ -93,12 +93,18 @@ header {
 .resize-handle:hover .resize-handle-line { width: 4px; opacity: 1; background: var(--accent); }
 
 /* Sheets: dense glass (they hold sentences), the screen's corner, the veil behind. One lit button per sheet. */
-.modal { background: var(--modal-overlay); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+/* In the part of the screen a phone's keyboard leaves, like .container, and clear of the camera and the clock. What has no room scrolls. */
+.modal {
+  top: var(--vvt, 0px); height: var(--vvh, 100%); background: var(--modal-overlay); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  padding: max(var(--sp-2), env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px) max(var(--sp-2), env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
+}
+.keyboard-up .modal { padding-bottom: var(--sp-2); } /* The home strip is under the keyboard */
 .modal-content, .search-modal-content {
   padding: var(--sp-6); border-radius: var(--r-xl); background: var(--glass-dense); box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
   animation: ui-pop-in var(--t-enter) var(--ease-glide) both;
 }
+.modal-content, .search-modal-content { max-height: 100%; overflow-y: auto; }
 .modal-content { max-width: 440px; }
 .modal-content h2 { margin-bottom: var(--sp-3); font: 600 20px/1.2 var(--disp); }
 .modal-message { color: var(--muted); }
@@ -121,8 +127,9 @@ header {
 #delete-modal #delete-confirm { background: var(--danger); color: var(--accent-ink); box-shadow: none; }
 
 /* Search: one field on top, a grouped list under it; the picked row sits in the lens. */
-.search-modal-content { width: min(560px, calc(100vw - 2 * var(--sp-4))); min-width: 0; max-width: none; padding: var(--sp-3); }
-#search-modal input { margin-bottom: var(--sp-2); font-family: var(--sans); }
+.search-modal-content { display: flex; flex-direction: column; width: min(560px, calc(100% - 2 * var(--sp-4))); min-width: 0; max-width: none; padding: var(--sp-3); }
+#search-results { min-height: 0; } /* The list gives way, the field stays */
+#search-modal input { flex: none; margin-bottom: var(--sp-2); font-family: var(--sans); }
 #search-results { font: 400 var(--fs-body)/1.4 var(--sans); }
 #search-results li { padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r); }
 #search-results li + li { margin-top: 2px; }
@@ -180,7 +187,8 @@ header {
 @media (min-width: 701px) {
   .header-right, .notepad-controls-wrapper, #new-notepad, #save-status { flex: none; }
   .notepad-controls, .select-wrapper { min-width: 0; }
-  #notepad-selector { min-width: 0; }
+  /* As wide before the pads' names are there as after, so no button moves under a finger. */
+  #notepad-selector { width: 16rem; min-width: 0; }
 }
 /* Too narrow for the title as well (a phone on its side, a small iPad upright): it is the tab's name, so it goes. */
 @media (min-width: 701px) and (max-width: 900px) {

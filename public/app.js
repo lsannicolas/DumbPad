@@ -6,10 +6,8 @@ import SearchManager from './managers/search.js';
 import StorageManager from './managers/storage.js';
 import SettingsManager from './managers/settings.js'
 import ConfirmationManager from './managers/confirmation.js';
-import { PreviewManager } from './managers/preview.js';
 import { AskManager } from './managers/ask.js';
 import { PadSaver, newPadId } from './managers/pad-saver.js';
-import { marked } from '/js/marked/marked.esm.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     const DEBUG = false;
@@ -75,20 +73,38 @@ document.addEventListener('DOMContentLoaded', async () => {
             await padSaver.settled(id);
         }
         return fetchWithPin(url);
-    }, selectNotepad, closeAllModals);
+    }, selectNotepad, { show: showModal, hide: hideModal });
     
-    // Initialize preview manager
-    const previewManager = new PreviewManager({
-        editor,
-        editorContainer,
-        previewContainer,
-        previewPane,
-        previewMarkdownBtn,
-        toaster,
-        collaborationManager: null, // Will be set after collaboration manager is created
-        marked
+    // The Markdown preview, with its reader and styles: loaded when it is first wanted, for only then is it needed.
+    let previewManager = null, previewComing = null;
+    const loadPreview = () => previewComing ??= (async () => {
+        const [{ PreviewManager }, { marked }] = await Promise.all([import('./managers/preview.js'), import('/js/marked/marked.esm.js'), loadPreviewStyles()]);
+        const manager = new PreviewManager({ editor, editorContainer, previewContainer, previewPane, previewMarkdownBtn, toaster, collaborationManager, marked });
+        manager.DEBUG = DEBUG;
+        await manager.initializeMarkdown(currentTheme);
+        manager.addEventListeners();
+        return previewManager = manager;
+    })().catch((err) => {
+        previewComing = null; // The next time tries again
+        throw err;
     });
-    previewManager.DEBUG = DEBUG;
+
+    function loadPreviewStyles() {
+        return new Promise((resolve, reject) => {
+            const kit = document.querySelector('link[href="Assets/kit.css"]'); // Its rules go over the preview's
+            kit.before(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'Assets/preview-styles.css', onload: resolve,
+                onerror() { this.remove(); reject(new Error('No styles for the preview')); } }));
+        });
+    }
+
+    async function showPreview(...how) {
+        try {
+            await (await loadPreview()).toggleMarkdownPreview(...how);
+        } catch (err) {
+            console.error('Error loading the preview:', err);
+            toaster.show('Could not open the preview. Check your connection.', 'error', false, 4000);
+        }
+    }
 
     // Generate user ID and color
     const userId = Math.random().toString(36).substring(2, 15);
@@ -227,9 +243,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         fitViewport();
     }
     
-    // Set collaboration manager reference in preview manager
-    previewManager.collaborationManager = collaborationManager;
-
     // Generate a deterministic color for the user based on their ID
     function getRandomColor(userId) {
         const colors = [
@@ -335,16 +348,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.history.pushState({ notepadName }, '', url.toString());
     }
 
+    // The pad a link names: by its very name, by its id, or by its name in other capitals. In that order, over all pads.
+    function findByLink(pads, wanted) {
+        return pads.find(np => np.name === wanted) || pads.find(np => np.id === wanted)
+            || pads.find(np => np.name.toLowerCase() === wanted.toLowerCase());
+    }
+
     // Handle query parameter selection on initial page load
     function handleQueryParameterSelection(notepadsList, defaultNotepadId) {
         const urlParams = new URLSearchParams(window.location.search);
         const requestedId = urlParams.get('id');
         
         if (requestedId) {
-            // Try to find notepad by ID first, then by name (case-insensitive)
-            const foundNotepad = notepadsList.find(np => 
-                np.id === requestedId || np.name.toLowerCase() === requestedId.toLowerCase()
-            );
+            const foundNotepad = findByLink(notepadsList, requestedId);
             
             if (foundNotepad) {
                 return foundNotepad.id;
@@ -458,7 +474,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveRedoStack(redoStack = []);
         }
         askManager.noteChanged();
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
     }
 
     // The person changed the text: keep the words first, then show the change to the other pages and make it a step to undo.
@@ -476,14 +492,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveUndoStack(undoStack);
             saveRedoStack(redoStack = []);
         }
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
         collaborationManager.updateLocalCursor();
     }
 
-    // Another pad is on screen, or none: a box that asked about the one before must not act on this one.
+    // Another pad is on screen, or none: a window that was opened over the one before must not act on this one.
     function padChanged() {
         dialogPad = null;
-        for (const modal of [renameModal, deleteModal]) modal.classList.remove('visible');
+        closeAllModals();
         askManager.noteChanged();
     }
 
@@ -619,7 +635,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const text = editor.value;
         editor.value = previousEditorValue = operationsManager.applyOperation(operation, text);
         debouncedSave(editor.value);
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
         to.push(getInverseOperation(operation));
         saveUndoStack(undoStack);
         saveRedoStack(redoStack);
@@ -633,8 +649,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         editor.addEventListener('click', () => collaborationManager.updateLocalCursor());
         editor.addEventListener('scroll', () => cursorManager.updateAllCursors());
 
+        // Escape, and the next Tab leaves the text instead of indenting it. Anything else done in between takes that back.
+        let leaving = false;
+        for (const type of ['pointerdown', 'input', 'blur']) editor.addEventListener(type, () => { leaving = false; });
+
         // Handle tab/shift-tab indentation
         editor.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab' && leaving) {
+                if (e.shiftKey) return; // The browser goes to the button before the text
+                e.preventDefault();
+                copyLinkBtn.focus(); // The first one of the header; after the text there may be none
+                return;
+            }
+            if (!['Shift', 'Alt'].includes(e.key)) leaving = e.key === 'Escape' && !e.isComposing;
             // Intercept undo/redo
             const isUndo = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z';
             const isRedo = ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')));
@@ -766,7 +793,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             toaster.show('Error deleting notepad', 'error', true);
             return;
         }
-        deleteModal.classList.remove('visible'); // Before another pad opens: a second tap must not reach that one
+        hideModal(deleteModal); // Before another pad opens: a second tap must not reach that one
         padSaver.forget(id);
         collaborationManager.tell({ type: 'notepad_delete', notepadId: id, notepadName: name });
         toaster.show('Notepad deleted');
@@ -809,7 +836,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         try {
             const { formattedContent, mainStyles, previewStyles, highlightStyles, printStyles } = 
-                await previewManager.preparePrintContent(content, notepadName, currentSettings, currentTheme);
+                await (await loadPreview()).preparePrintContent(content, notepadName, currentSettings, currentTheme);
             
             printWindow.document.write(`
                 <!DOCTYPE html>
@@ -885,7 +912,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         editor.value = padSaver.open(id, data);
         editor.readOnly = false;
         previousEditorValue = editor.value;
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
 
         // Load undo/redo stacks for the selected notepad
         undoStack = loadUndoStack(id);
@@ -917,25 +944,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (next) await selectNotepad(next.value);
     }
 
-    function hideModal(modal, toastMessage) {
-        modal.classList.remove('visible');
-        if (toastMessage) toaster.show(toastMessage);
-        editor.focus();
-    }
+    // One window is open at a time. What is behind it is inert: no Tab, click or screen reader gets there. Not
+    // showModal(): that would also silence the messages, and take the window out of the part of the screen a phone's keyboard leaves.
+    let openModal = null, openedFrom = null;
+    const behindModals = document.querySelectorAll('.container > header, .container > main, #ask');
 
     function showModal(modal, inputToFocus) {
-        closeAllModals() // close any open modals
-        modal.classList.add('visible');
-        if (inputToFocus) inputToFocus.focus();
+        closeAllModals();
+        openModal = modal;
+        openedFrom = document.activeElement;
+        modal.classList.add('visible'); // Before show(), or Safari finds nothing in it to focus
+        modal.show();
+        behindModals.forEach((part) => { part.inert = true; });
+        inputToFocus?.focus();
     }
 
-    function closeAllModals() {
-        const modals = document.querySelectorAll('.modal');
-        if (modals) modals.forEach(m => hideModal(m));
-        searchManager.closeModal();
+    // Closes this window if it is the open one, and puts the focus back where it was.
+    function hideModal(modal, toastMessage) {
+        if (toastMessage) toaster.show(toastMessage);
+        if (!modal || modal !== openModal) return false;
+        openModal = null;
+        modal.classList.remove('visible');
+        behindModals.forEach((part) => { part.inert = false; });
+        modal.close();
+        if (modal === searchManager.searchModal) searchManager.closed();
+        (openedFrom && openedFrom !== document.body ? openedFrom : editor).focus(); // Safari does not focus a clicked button
+        return true;
     }
+
+    const closeAllModals = () => hideModal(openModal);
+
+    // Tab goes around inside the open window.
+    function keepTabInside(e) {
+        const fields = [...openModal.querySelectorAll('button, input')], at = fields.indexOf(document.activeElement);
+        const edge = e.shiftKey ? 0 : fields.length - 1;
+        if (at !== -1 && at !== edge) return;
+        e.preventDefault();
+        fields[e.shiftKey ? fields.length - 1 : 0].focus();
+    }
+
+    // Enter pressed here, on purpose: not held down since the button that opened the window, and not the one that
+    // finishes a word in an input method. Listen on keydown: the keyup may belong to a press made before the window opened.
+    const isEnter = (e) => e.key === 'Enter' && !e.repeat && !e.isComposing;
 
     function addNotepadControlsEventListeners() {
+        // A held Enter presses a button once. The window it closes gives the focus back to its button, which would open it again.
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.repeat && e.target.closest?.('button')) e.preventDefault();
+        });
+
         copyLinkBtn.addEventListener('click', copyCurrentNotepadLink);
         
         notepadSelector.addEventListener('change', async (e) => {
@@ -945,13 +1002,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         newNotepadBtn.addEventListener('click', createNotepad);
     
         renameNotepadBtn.addEventListener('click', () => {
-            closeAllModals() // close any open modals
             dialogPad = currentNotepadId && { id: currentNotepadId, name: currentNotepadName };
             renameInput.value = currentNotepadName;
             showModal(renameModal, renameInput);
         });
-        renameInput.addEventListener('keyup', async (e) => {
-            if (e.key === 'Enter') {
+        renameInput.addEventListener('keydown', async (e) => {
+            if (isEnter(e)) {
+                e.preventDefault();
                 const newName = renameInput.value.trim();
                 if (newName) {
                     if (await renameNotepad(newName)) hideModal(renameModal);
@@ -1030,8 +1087,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         settingsButton.addEventListener('click', () => {
+            showModal(settingsModal, settingsEnableRemoteConnectionMessages); // First: loading applies them, and that focuses the editor
             settingsManager.loadSettings();
-            showModal(settingsModal, settingsEnableRemoteConnectionMessages);
         });
         settingsCancel.addEventListener('click', () => {
             hideModal(settingsModal);
@@ -1044,8 +1101,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             settingsManager.saveSettings();
             hideModal(settingsModal, 'Settings Saved');
         });
-        settingsEnableRemoteConnectionMessages.addEventListener('keyup', (e) => {
-            if (e.key === 'Enter') {
+        settingsEnableRemoteConnectionMessages.addEventListener('keydown', (e) => {
+            if (isEnter(e)) {
+                e.preventDefault();
                 settingsManager.saveSettings();
                 hideModal(settingsModal, 'Settings Saved');
             }
@@ -1054,7 +1112,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function addShortcutEventListeners() {
         document.addEventListener('keydown', async (e) => {
-            if (e.key === 'Escape') closeAllModals();
+            if (e.key === 'Escape' && !closeAllModals()) editor.focus();
+            if (e.key === 'Tab' && openModal) keepTabInside(e);
 
             const windowsModifier = e.ctrlKey;
             const macModifier = e.metaKey;
@@ -1146,8 +1205,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             document.documentElement.setAttribute('data-theme', currentTheme);
             document.documentElement.setAttribute('data-ui-scheme', currentTheme);
             document.getElementById('theme-color')?.setAttribute('content', currentTheme === 'dark' ? '#0a0d13' : '#eef1f7');
-            previewManager.updateHighlightTheme(currentTheme);
-            previewManager.updatePreviewStyles();
+            previewManager?.updateHighlightTheme(currentTheme);
+            previewManager?.updatePreviewStyles();
             storageManager.save(THEME_KEY, currentTheme);
         });
     }
@@ -1280,10 +1339,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const requestedId = urlParams.get('id');
             
             if (requestedId && currentNotepads.length > 0) {
-                // Find notepad by name (case-insensitive) or ID
-                const foundNotepad = currentNotepads.find(np => 
-                    np.id === requestedId || np.name.toLowerCase() === requestedId.toLowerCase()
-                );
+                const foundNotepad = findByLink(currentNotepads, requestedId);
                 
                 if (foundNotepad && foundNotepad.id !== currentNotepadId) {
                     // Don't update URL again since we're responding to a popstate
@@ -1300,7 +1356,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         addShortcutEventListeners();
         addBrowserNavigationListener();
         searchManager.addEventListeners();
-        previewManager.addEventListeners();
+        previewMarkdownBtn.addEventListener('click', () => showPreview(true));
     }
 
     function detectOS() {
@@ -1356,7 +1412,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function applySettings(currentSettings) {
         // Use the new preview mode setting directly
         const previewMode = currentSettings.defaultMarkdownPreviewMode || 'off';
-        previewManager.toggleMarkdownPreview(false, previewMode, false);
+        if (previewManager || previewComing || previewMode !== 'off') showPreview(false, previewMode, false);
     };
 
     // Initialize the app
@@ -1369,24 +1425,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         fetch(`/api/config`)
             .then(response => response.json())
-            .then(config => { // Load config and initialize markdown functionality
+            .then(config => {
                 if (config.error) throw new Error(config.error);
 
                 document.getElementById('page-title').textContent = config.siteTitle;
                 document.getElementById('header-title').textContent = config.siteTitle;
                 if (config.ai) askManager.enable();
-                
-                return previewManager.initializeMarkdown(currentTheme, editor.value);
             })
             .catch(err => {
                 console.error('Error loading site configuration:', err);
             })
-            .then(startPads) // Load notepads after config and markdown is initialized
+            .then(startPads)
             .then(() => padSaver.retry()); // Words an earlier page could not send, for any pad
         
         applySettings(appSettings);
-        previewManager.updatePreviewStyles();
-        previewManager.updateHighlightTheme(currentTheme);
         await registerServiceWorker();
     };
 
