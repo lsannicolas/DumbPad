@@ -9,6 +9,13 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
     t.after(() => browser.close());
     const TAB = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';   // Safari's Tab on a Mac passes over buttons
     const focus = (p) => p.evaluate(() => document.activeElement.id);
+    // How long the browser takes to draw two frames, and the longest time the page's own script had to wait meanwhile.
+    const drawing = async (t, p, when) => t.diagnostic(`${engine}, ${when}: ${await p.evaluate(() => new Promise((done) => {
+        const since = performance.now(); let last = since, busy = 0, drawn = false;
+        const tick = () => { const now = performance.now(); busy = Math.max(busy, now - last); last = now; if (!drawn) setTimeout(tick); };
+        tick();
+        requestAnimationFrame(() => requestAnimationFrame(() => { drawn = true; done(`two frames in ${Math.round(performance.now() - since)} ms, script waited ${Math.round(busy)} ms`); }));
+    }))}`);
     // One page on a server of its own, with the pad "Recipes" open.
     const open = async (t, { width = 1280, before = () => {}, server, loses = false, ...more } = {}) => {
         server ??= await start(t);
@@ -25,7 +32,11 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
     };
 
     await t.test('Enter opens a window and does nothing more; a new Enter submits it', async (t) => {
+        const blank = await browser.newPage();
+        await drawing(t, blank, 'an empty page');
+        await blank.close();
         const p = await open(t), changes = [];
+        await drawing(t, p, 'the page has loaded');
         p.on('request', (r) => { if (r.method() !== 'GET') changes.push(r.method()); });
         for (const [button, name, field] of [['rename-notepad', 'Rename Notepad', 'rename-input'], ['settings-button', 'Settings', 'settings-remote-connection-messages']]) {
             const box = p.getByRole('dialog', { name });
@@ -34,8 +45,10 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
                 await how();
                 assert.ok(await box.isVisible());
                 assert.strictEqual(await focus(p), field);
+                await drawing(t, p, `${name} is open`);
                 await p.keyboard.press('Escape');
                 assert.ok(!await box.isVisible());
+                await drawing(t, p, `${name} is closed`);
             }
             await p.locator(`#${button}`).focus();
             await p.keyboard.down('Enter'); await p.keyboard.down('Enter'); await p.keyboard.down('Enter');   // held down
