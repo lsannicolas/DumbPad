@@ -67,7 +67,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     let currentTheme =  storageManager.load(THEME_KEY);
     const settingsManager = new SettingsManager(storageManager, applySettings);
     const confirmationManager = new ConfirmationManager();
-    const searchManager = new SearchManager(fetchWithPin, selectNotepad, closeAllModals);
+    const searchManager = new SearchManager(async (url) => {
+        // The words just typed first, or the search would not know them. Twice: more may be typed during the first save.
+        const id = currentNotepadId;
+        for (let i = 0; i < 2 && ['pending', 'saving'].includes(padSaver.state(id)); i++) {
+            padSaver.flush(id);
+            await padSaver.settled(id);
+        }
+        return fetchWithPin(url);
+    }, selectNotepad, closeAllModals);
     
     // Initialize preview manager
     const previewManager = new PreviewManager({

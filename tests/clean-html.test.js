@@ -65,6 +65,5 @@ test('no page file writes a pad or its name as HTML', () => {
     assert.deepStrictEqual(written.sort(), [
         "app.js: '<br/><strong>One or more Collaborators are connected<strong><br/>'",
         'managers/preview.js: `', 'managers/preview.js: formattedContent', 'managers/preview.js: target',
-        'managers/search.js: ""', 'managers/search.js: ""',
     ]);
 });

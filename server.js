@@ -765,8 +765,17 @@ async function getNotepadsFromDir() {
 }
 
 /* Notepad Search Functionality */
-// Load and index text files
-async function indexNotepads() {
+// Reads the pads into the search index, one run at a time so that an older one never ends last. Every change asks for a
+// run before it is answered, and a search waits for the runs asked for before it.
+let indexed = Promise.resolve(), nextRun = null;
+function indexNotepads() {
+    return nextRun ??= indexed = indexed.then(() => {
+        nextRun = null;
+        return readIntoIndex();
+    }).catch((err) => console.error('Could not index the notepads:', err));
+}
+
+async function readIntoIndex() {
     console.log("Indexing notepads...");
     try {
         notepads_cache.notepads = await loadNotepadsList();
@@ -821,11 +830,8 @@ function generateUniqueName(desiredName, existingNotepads, files = []) {
 
 // Search function using cache
 function searchNotepads(query) {
-    if (!notepads_cache.index) {
-        indexNotepads();
-        return [];
-    }
-    
+    if (!notepads_cache.index) return [];
+
     const results = notepads_cache.index.search(query).map(({ item }) => {
         const isFilenameMatch = item.name.toLowerCase().includes(query.toLowerCase());
         let truncatedContent = item.content;
@@ -1188,8 +1194,9 @@ app.post('/api/ai', async (req, res) => {
 
 /* Search API Endpoints */
 // Search
-app.get('/api/search', (req, res) => {
+app.get('/api/search', async (req, res) => {
     const query = req.query.query || '';
+    await (notepads_cache.index ? indexed : indexNotepads());
     const results = searchNotepads(query);
     
     // set up for pagination

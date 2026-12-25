@@ -5,8 +5,8 @@ export default class SearchManager {
     this.fetchWithPin = fetchWithPin;
     this.selectNotepad = selectNotepad;
     this.closeModals = closeModals;
-    this.cache = {};
-    this.page = 1;
+    this.found = null; // the answer on screen
+    this.turn = 0;     // counts searches, so the answer to an older one is never shown
     this.query = "";
     this.selectedIndex = -1;
     this.searchModal = document.getElementById("search-modal");
@@ -24,23 +24,13 @@ export default class SearchManager {
     }
   }
 
-  async search(newQuery, newPage = 1) {
-    if (newQuery !== this.query) {
-      this.page = 1;
-      this.selectedIndex = -1;
-      this.cache = {}; // resets the cache for new queries
-      this.clearResults();
-    }
-
+  async search(newQuery) {
+    this.clearResults();
     this.query = newQuery;
-
-    if(this.cache[`${this.query}-${this.page}}`])
-      return displayResults(this.cache[this.query]);
-
-    const response = await this.fetchWithPin(`/api/search?query=${encodeURIComponent(this.query)}&page=${newPage}`);
-    const results = await response.json();
-    this.cache[`${this.query}-${this.page}`] = results;
-    this.displayResults(results);
+    const turn = this.turn;
+    const response = await this.fetchWithPin(`/api/search?query=${encodeURIComponent(newQuery)}&page=1`);
+    const found = await response.json();
+    if (turn === this.turn) this.displayResults(this.found = found);
   }
 
   // The text as page nodes, with what was searched for marked. Pad names and words are text, never page code.
@@ -59,7 +49,7 @@ export default class SearchManager {
     else if (e.key === "Enter" && this.selectedIndex >= 0) this.openNotepad(this.resultItems[this.selectedIndex].dataset.id);
     else if (e.key === "Enter" && this.selectedIndex === -1) this.openNotepad(this.resultItems[0].dataset.id); // opens the first item by default
     
-    this.displayResults(this.cache[`${this.query}-${this.page}`]);
+    this.displayResults(this.found);
   }
 
   displayResults(data) {
@@ -88,7 +78,8 @@ export default class SearchManager {
   }
   
   clearResults() {
-    this.searchResults.innerHTML = "";
+    this.turn++; // an answer still on its way is no longer wanted
+    this.searchResults.replaceChildren();
     this.selectedIndex = -1;
     this.resultItems = this.searchResults.querySelectorAll("li");
   }
@@ -117,7 +108,7 @@ export default class SearchManager {
     this.openSearchBtn.addEventListener("click", this.openModal.bind(this));
     this.searchBox.addEventListener("input", this.debounce((e) => {
       if (!e.target.value) {
-        this.searchResults.innerHTML = "";
+        this.clearResults();
         return;
       }
 

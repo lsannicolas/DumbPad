@@ -30,7 +30,8 @@ async function open(hold = null) {
     const page = { pads, fails, hold, el: (id) => (els[id] ??= element()), said: () => page.el('toast-container').kids.map((k) => k.textContent) };
     const reply = (status, data) => ({ ok: status < 300, status, json: async () => data });
     const fetch = async (url, { method = 'GET', body } = {}) => {
-        const [, , kind, id] = url.split('/'), pad = pads.find((p) => p.id === id), sent = body && JSON.parse(body);
+        const [, , kind, id] = url.split(/[/?]/), pad = pads.find((p) => p.id === id), sent = body && JSON.parse(body);
+        if (kind === 'search') { page.searched = pads.map((p) => p.text); return reply(200, { results: [] }); }
         if (kind === 'config') return reply(500, { error: 'not in this test' });
         if (method === 'GET' && id) await page.hold;
         await wait(5);
@@ -189,6 +190,17 @@ test('a pad picked while the first one is still opening stays open', async (t) =
     await wait(150);
     assert.strictEqual(p.editor.value, 'cake');
     assert.strictEqual(p.el('notepad-selector').value, 'b');
+});
+
+test('a search knows the words typed just before it', async () => {
+    const p = await open();
+    await p.type('first, then quinoa');
+    await p.el('search-box').fire('input', { target: { value: 'quinoa' } });
+    await p.type('first, then quinoa and rice');
+    await wait(290);
+    await p.type('first, then quinoa and more rice');       // its own save would only come after the search
+    await until(() => p.searched);
+    assert.strictEqual(p.searched[0], 'first, then quinoa and more rice');
 });
 
 test('a very long name is not put in the address', async () => {
