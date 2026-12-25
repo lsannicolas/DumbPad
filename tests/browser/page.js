@@ -234,6 +234,11 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
         assert.deepStrictEqual(seen, []);
 
+        // The next visit, for a browser that let the old worker go on as long as its page was open
+        await p.goto('about:blank');
+        await p.goto('/?id=Recipes');
+        await until(async () => { const [installing, waiting, active] = await workers().catch(() => []); return !installing && !waiting && active === 'activated'; });
+        await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
         if (vary) await p.evaluate(async () => {   // As the server answered for a while
             const cache = await caches.open((await caches.keys())[0]);
             for (const request of await cache.keys()) {

@@ -127,6 +127,9 @@ self.addEventListener("install", (event) => {
   console.log("Service worker installing...");
   // Force the waiting service worker to become the active service worker
   self.skipWaiting();
+  // The files at once: the browser may keep this worker waiting while the old one is busy, and that one may have left some out.
+  // Without a connection it goes on, and the check when it starts tries again.
+  event.waitUntil(completeCache(APP_VERSION).catch(() => {}));
 });
 
 self.addEventListener("activate", (event) => {

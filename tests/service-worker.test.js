@@ -19,10 +19,11 @@ function worker(stored, version = '2') {
         match: async (file) => [...stored.values()].flat().find((f) => f.startsWith(`${file}@`)),
     };
     const answers = { '/api/config': { version }, '/asset-manifest.json': ['/app.js'] }, on = {};
-    vm.runInNewContext(code, { caches, URL, console: { log() {}, warn() {}, error() {} }, fetch: async (url) => ({ json: async () => answers[url] }),
-        self: { location: `${SITE}/service-worker.js`, addEventListener: (type, run) => { on[type] = run; } } });
+    vm.runInNewContext(code.replace(/APP_VERSION = ".*?"/, `APP_VERSION = "${version}"`), { caches, URL, console: { log() {}, warn() {}, error() {} }, fetch: async (url) => ({ json: async () => answers[url] }),
+        self: { location: `${SITE}/service-worker.js`, skipWaiting() {}, addEventListener: (type, run) => { on[type] = run; } } });
     return {
         check: () => new Promise((resolve) => { on.message({ data: { type: 'CHECK_VERSION' }, ports: [{ postMessage: resolve }] }); }),
+        install: () => new Promise((resolve) => { on.install({ waitUntil: resolve }); }),
         shown: () => caches.match('/app.js'),
     };
 }
@@ -48,4 +49,11 @@ test('a version check leaves only the files of the version the server has', asyn
         assert.deepEqual([...files.get('DUMBPAD_CACHE_2')].sort(), [...whole].sort(), what);
         assert.equal((await page.check()).updated, false, `${what}: and then it is quiet`);
     }
+});
+
+test('a new version has all its files before it takes over, also those the older worker left out', async () => {
+    const files = new Map([['DUMBPAD_CACHE_1', ['/app.js@1']], ['DUMBPAD_CACHE_2', ['/app.js@2']]]);
+    await worker(files).install();
+    assert.ok(files.get('DUMBPAD_CACHE_2').includes('/js/marked-highlight/index.js@2'));
+    assert.ok(files.has('DUMBPAD_CACHE_1'), 'the older worker still hands these out');
 });
