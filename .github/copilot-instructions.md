@@ -49,10 +49,13 @@
     - `markdown-styles.css`: Specific styles for rendering Markdown content.
     - `dumbpad.svg` & `dumbpad.png`: Application logos.
   - **`managers/`**: Contains modules responsible for specific frontend features.
+    - `clean-html.js`: Builds the preview from a fixed list of tags, so nothing in a pad can run as code.
     - `collaboration.js`: Manages real-time collaboration, sending and receiving changes via WebSockets.
     - `confirmation.js`: Handles confirmation dialogs for actions like deleting files.
     - `cursor-manager.js`: Manages and displays cursors of other users during collaborative sessions.
+    - `merge.js`: Joins two versions of a pad that was changed on two devices.
     - `operations.js`: Handles file and editor operations like creating, deleting, and renaming files.
+    - `pad-saver.js`: Saves, retries and keeps unsent words, separately for each pad.
     - `search.js`: Implements the client-side search functionality.
     - `settings.js`: Manages the settings panel, including theme switching and other user preferences.
     - `storage.js`: A utility for interacting with the browser's `localStorage` and `sessionStorage`.

@@ -155,8 +155,21 @@ const corsOptions = getCorsOptions(BASE_URL);
 
 // Middleware setup
 app.use(cors(corsOptions));
+// A pad may be a few megabytes; everything else keeps the 100 KB default (the first parser to read a body wins).
+app.use(['/api/notes', '/api/notepads'], express.json({ limit: '5mb' }));
 app.use(express.json());
 app.use(cookieParser());
+
+// Only the app's own scripts may run. Pads hold pasted text, and public/managers/clean-html.js cleans it before it is
+// shown; should something slip past that, the browser still refuses to run it.
+const inlineScripts = ['index.html', 'login.html'].flatMap((page) =>
+    [...require('fs').readFileSync(path.join(PUBLIC_DIR, page), 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(([, code]) => `'sha256-${crypto.createHash('sha256').update(code.replace(/\r\n/g, '\n')).digest('base64')}'`));
+const CONTENT_POLICY = `script-src 'self' ${inlineScripts.join(' ')}; object-src 'none'; base-uri 'none'`;
+app.use((req, res, next) => {
+    res.setHeader('Content-Security-Policy', CONTENT_POLICY);
+    next();
+});
 
 // Serve static files
 app.use('/js/marked', express.static(
@@ -637,34 +650,49 @@ app.use('/api', (req, res, next) => {
     requirePin(req, res, next);
 });
 
+// Everything that reads or changes the pads' files waits its turn here, so no one meets another's half-done work.
+let lastTurn = Promise.resolve();
+function oneAtATime(work) {
+    const turn = lastTurn.then(work);
+    lastTurn = turn.catch(() => {});
+    return turn;
+}
+
+// Replaces a file whole or not at all: a crash or a full disk leaves the old one. Only call it inside oneAtATime.
+async function writeWhole(filePath, content) {
+    const unfinished = path.join(DATA_DIR, '.unfinished.tmp');
+    await fs.writeFile(unfinished, content, { encoding: 'utf8', flush: true });
+    await fs.rename(unfinished, filePath);
+}
+
+// The list as it is on disk. One that is damaged is an error, never an empty list: it holds the only copy of the names.
+async function readPadList() {
+    const data = JSON.parse(await fs.readFile(NOTEPADS_FILE, 'utf8'));
+    if (!Array.isArray(data?.notepads)) throw new Error('notepads.json holds no list of notepads');
+    return data;
+}
+const writePadList = (data) => writeWhole(NOTEPADS_FILE, JSON.stringify(data, null, 2));
+
+// A pad's text. A listed pad whose file is not there yet is empty; any other failure is an error, not an empty pad.
+const readPad = (filePath) => fs.readFile(filePath, 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+});
+const padVersion = (content) => crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+
 // Ensure data directory exists
 async function ensureDataDir() {
     try {
         // Create data directory if it doesn't exist
         await fs.mkdir(DATA_DIR, { recursive: true });
         
-        // Create notepads.json if it doesn't exist
+        // Create notepads.json only when there is none
         try {
-            await fs.access(NOTEPADS_FILE);
-            // If file exists, validate its structure
-            const content = await fs.readFile(NOTEPADS_FILE, 'utf8');
-            try {
-                const data = JSON.parse(content);
-                if (!data.notepads || !Array.isArray(data.notepads)) {
-                    throw new Error('Invalid notepads structure');
-                }
-            } catch (err) {
-                console.error('Invalid notepads.json, recreating:', err);
-                await fs.writeFile(NOTEPADS_FILE, JSON.stringify({
-                    notepads: [{ id: 'default', name: 'Default Notepad' }]
-                }, null, 2));
-            }
+            await readPadList();
         } catch (err) {
-            // File doesn't exist or can't be accessed, create it
+            if (err.code !== 'ENOENT') throw err;
             console.log('Creating new notepads.json');
-            await fs.writeFile(NOTEPADS_FILE, JSON.stringify({
-                notepads: [{ id: 'default', name: 'Default Notepad' }]
-            }, null, 2));
+            await writePadList({ notepads: [{ id: 'default', name: 'Default Notepad' }] });
         }
 
         // Ensure default notepad file exists
@@ -675,25 +703,14 @@ async function ensureDataDir() {
     }
 }
 
-async function loadNotepadsList() {
-    const notepadsList = await getNotepadsFromDir();
-    return notepadsList || [];
+function loadNotepadsList() {
+    return oneAtATime(getNotepadsFromDir);
 }
 
 async function getNotepadsFromDir() {
     await ensureDataDir();
-    let notepadsData = { notepads: [] };
-    try {
-        const fileContent = await fs.readFile(NOTEPADS_FILE, 'utf8');
-        notepadsData = JSON.parse(fileContent);
-    } catch (readError) {
-        // If notepads.json doesn't exist or is invalid, start with an empty array
-        if (readError.code !== 'ENOENT') {
-            console.error('Error reading notepads.json:', readError);
-        }
-    }
-
-    const notepads = notepadsData.notepads || [];
+    const notepadsData = await readPadList();
+    const notepads = notepadsData.notepads;
 
     const dataFiles = await fs.readdir(DATA_DIR);
     const txtFiles = dataFiles
@@ -720,7 +737,7 @@ async function getNotepadsFromDir() {
 
     if (newNotepads.length > 0) {
         notepadsData.notepads = [...notepads, ...newNotepads];
-        await fs.writeFile(NOTEPADS_FILE, JSON.stringify(notepadsData, null, 2), 'utf8');
+        await writePadList(notepadsData);
         console.log(`Added new notepads: ${newNotepads.map(n => n.id).join(', ')}`);
     }
 
@@ -731,7 +748,12 @@ async function getNotepadsFromDir() {
 // Load and index text files
 async function indexNotepads() {
     console.log("Indexing notepads...");
-    notepads_cache.notepads = await loadNotepadsList();
+    try {
+        notepads_cache.notepads = await loadNotepadsList();
+    } catch (err) {
+        console.error('Could not read the list of notepads:', err);
+        return;
+    }
 
     let items = await Promise.all(notepads_cache.notepads.map(async (notepad) => {
         let content = "";
@@ -765,8 +787,8 @@ function generateUniqueName(desiredName, existingNotepads) {
     let uniqueName = desiredName;
     let counter = 1;
     
-    // Check if name already exists or if sanitized name would conflict with default.txt
-    while (existingNotepads.some(notepad => notepad.name === uniqueName) || 
+    // Check if name already exists, would share another pad's file ("a/b" and "a:b"), or would conflict with default.txt
+    while (existingNotepads.some(notepad => sanitizeFilename(notepad.name) === sanitizeFilename(uniqueName)) ||
            sanitizeFilename(uniqueName).toLowerCase() === 'default') {
         uniqueName = `${desiredName}-${counter}`;
         counter++;
@@ -777,7 +799,10 @@ function generateUniqueName(desiredName, existingNotepads) {
 
 // Search function using cache
 function searchNotepads(query) {
-    if (!notepads_cache.index) indexNotepads();
+    if (!notepads_cache.index) {
+        indexNotepads();
+        return [];
+    }
     
     const results = notepads_cache.index.search(query).map(({ item }) => {
         const isFilenameMatch = item.name.toLowerCase().includes(query.toLowerCase());
@@ -839,12 +864,11 @@ fs.watch(NOTEPADS_FILE, () => indexNotepads());
 // Migrate existing ID-based files to name-based files
 (async () => {
     console.log('Checking for notepad files to migrate...');
-    const notepads = await loadNotepadsList();
-    await migrateAllNotepadsToNameBasedFiles(notepads, DATA_DIR);
+    await oneAtATime(async () => migrateAllNotepadsToNameBasedFiles(await getNotepadsFromDir(), DATA_DIR));
     
     // Initial indexing after migration is complete
     indexNotepads();
-})();
+})().catch((err) => console.error('Could not read the list of notepads:', err));
 
 /* API Endpoints */
 // Get list of notepads
@@ -855,48 +879,56 @@ app.get('/api/notepads', async (req, res) => {
         const note_history = req.cookies.dumbpad_page_history || 'default';
         res.json({'notepads_list': notepadsList, 'note_history': note_history});
     } catch (err) {
+        console.error('Error reading notepads list:', err);
         res.status(500).json({ error: 'Error reading notepads list' });
     }
 });
 
-// Create new notepad
+// Create new notepad. The page may name it, fill it and choose its id: a request sent again after its answer was lost
+// then gets the pad the first one made, not a second pad.
 app.post('/api/notepads', async (req, res) => {
     try {
-        const data = JSON.parse(await fs.readFile(NOTEPADS_FILE, 'utf8'));
-        const id = Date.now().toString();
-        const desiredName = `Notepad ${data.notepads.length + 1}`;
-        const uniqueName = generateUniqueName(desiredName, data.notepads);
-        
-        const newNotepad = {
-            id,
-            name: uniqueName
-        };
-        data.notepads.push(newNotepad);
+        const { id: wantedId, name, content = '' } = req.body || {};
+        if (typeof content !== 'string' || (name !== undefined && typeof name !== 'string')) {
+            return res.status(400).json({ error: 'A notepad needs text' });
+        }
+        const made = await oneAtATime(async () => {
+            await getNotepadsFromDir(); // Lists files that were dropped in by hand, so the new pad does not take one's place
+            const data = await readPadList();
+            let id = /^\d{13,20}$/.test(wantedId) ? String(wantedId) : null;
+            const already = id && data.notepads.find(n => n.id === id);
+            if (already) {
+                const current = await readPad(await getNotepadFilePath(already, DATA_DIR));
+                return { ...already, content: current, version: padVersion(current) };
+            }
+            if (!id) for (id = Date.now(); data.notepads.some(n => n.id === String(id)); id++);
+            const uniqueName = generateUniqueName(name?.trim() || `Notepad ${data.notepads.length + 1}`, data.notepads);
+            const newNotepad = { id: String(id), name: uniqueName };
+
+            // The text first, under its sanitized name: a list entry must never point at words that did not land.
+            await writeWhole(path.join(DATA_DIR, `${sanitizeFilename(uniqueName)}.txt`), content);
+            data.notepads.push(newNotepad);
+            await writePadList(data);
+            return { ...newNotepad, content, version: padVersion(content) };
+        });
 
         // Set new notes as the current page in cookies.
-        res.cookie(PAGE_HISTORY_COOKIE, id, {
+        res.cookie(PAGE_HISTORY_COOKIE, made.id, {
             httpOnly: true,
             secure: req.secure || (BASE_URL.startsWith("https") && NODE_ENV === 'production'),
             sameSite: 'strict',
             maxAge: pageHistoryCookieAge
         });
-
-        await fs.writeFile(NOTEPADS_FILE, JSON.stringify(data));
-        
-        // Create file using sanitized name instead of ID
-        const sanitizedName = sanitizeFilename(uniqueName);
-        const filePath = path.join(DATA_DIR, `${sanitizedName}.txt`);
-        await fs.writeFile(filePath, '');
-        
         indexNotepads(); // update searching index
-        res.json(newNotepad);
+        res.json(made);
     } catch (err) {
+        console.error('Error creating new notepad:', err);
         res.status(500).json({ error: 'Error creating new notepad' });
     }
 });
 
 // Rename notepad   
-app.put('/api/notepads/:id', async (req, res) => {
+app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
     try {
         const { id } = req.params;
         const { name } = req.body;
@@ -960,33 +992,40 @@ app.put('/api/notepads/:id', async (req, res) => {
         }
         
         notepad.name = uniqueName;
-        await fs.writeFile(NOTEPADS_FILE, JSON.stringify(data));
+        try {
+            await writePadList(data);
+        } catch (err) {
+            // The list still has the old name, so the file must have it too
+            if (shouldRenameFile) await fs.rename(newFilePath, currentFilePath);
+            throw err;
+        }
         indexNotepads(); // update searching index
         res.json({ ...notepad, nameChanged: uniqueName !== name });
     } catch (err) {
         res.status(500).json({ error: 'Error renaming notepad' });
     }
-});
+}));
+
+// Where a pad's text is: { notepad, notePath }. notepad is undefined for an id that is not in the list.
+async function locatePad(id) {
+    const { notepad } = await findNotepadById(id);
+    // Fallback to ID-based path for backwards compatibility (sanitize id for security)
+    const notePath = notepad
+        ? await getNotepadFilePath(notepad, DATA_DIR)
+        : path.join(DATA_DIR, `${sanitizeFilename(id)}.txt`);
+    return { notepad, notePath };
+}
 
 // Get notes for a specific notepad
 app.get('/api/notes/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        
-        // Find the notepad to get its current name
-        const { notepad } = await findNotepadById(id);
-        
-        let notePath;
-        if (notepad) {
-            // Use helper to find the correct file path
-            notePath = await getNotepadFilePath(notepad, DATA_DIR);
-        } else {
-            // Fallback to ID-based path for backwards compatibility (sanitize id for security)
-            const sanitizedId = sanitizeFilename(id);
-            notePath = path.join(DATA_DIR, `${sanitizedId}.txt`);
-        }
-        
-        const notes = await fs.readFile(notePath, 'utf8').catch(() => '');
+        const { notepad, content } = await oneAtATime(async () => {
+            const { notepad, notePath } = await locatePad(id);
+            return { notepad, content: await readPad(notePath) };
+        });
+        // content stays in the answer for pages from before this one had a status to look at.
+        if (!notepad) return res.status(404).json({ error: 'This notepad was deleted', content });
         
         // Set loaded notes as the current page in cookies.
         res.cookie(PAGE_HISTORY_COOKIE, id, {
@@ -996,41 +1035,47 @@ app.get('/api/notes/:id', async (req, res) => {
             maxAge: pageHistoryCookieAge
         });
 
-        res.json({ content: notes });
+        res.json({ content, version: padVersion(content) });
     } catch (err) {
+        console.error('Error reading notes:', err);
         res.status(500).json({ error: 'Error reading notes' });
     }
 });
 
-// Save notes for a specific notepad
+// Save notes for a specific notepad. `base` is the version the words were typed on: when the pad has moved on since,
+// nothing is written and the page gets the newer text to join with its own. A page or script that sends no base
+// is from before that and saves as it always did.
 app.post('/api/notes/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        await ensureDataDir();
-        
-        // Find the notepad to get its current name
-        const { notepad } = await findNotepadById(id);
-        
-        let notePath;
-        if (notepad) {
-            // Use helper to find the correct file path
-            notePath = await getNotepadFilePath(notepad, DATA_DIR);
-        } else {
-            // Fallback to ID-based path for backwards compatibility (sanitize id for security)
-            const sanitizedId = sanitizeFilename(id);
-            notePath = path.join(DATA_DIR, `${sanitizedId}.txt`);
-        }
-        
-        await fs.writeFile(notePath, req.body.content);
-        indexNotepads(); // update searching index
-        res.json({ success: true });
+        const { content, base } = req.body || {};
+        if (typeof content !== 'string') return res.status(400).json({ error: 'No text to save' });
+
+        const [status, answer] = await oneAtATime(async () => {
+            await ensureDataDir();
+            const { notepad, notePath } = await locatePad(id);
+            const version = padVersion(content);
+            if (base !== undefined) {
+                if (!notepad) return [410, { error: 'This notepad was deleted' }];
+                const current = await readPad(notePath), currentVersion = padVersion(current);
+                if (currentVersion === version) return [200, { success: true, version }];
+                if (currentVersion !== base) {
+                    return [409, { error: 'This notepad was changed elsewhere', content: current, version: currentVersion }];
+                }
+            }
+            await writeWhole(notePath, content);
+            return [200, { success: true, version }];
+        });
+        if (status === 200) indexNotepads(); // update searching index
+        res.status(status).json(answer);
     } catch (err) {
+        console.error('Error saving notes:', err);
         res.status(500).json({ error: 'Error saving notes' });
     }
 });
 
 // Delete notepad
-app.delete('/api/notepads/:id', async (req, res) => {
+app.delete('/api/notepads/:id', (req, res) => oneAtATime(async () => {
     try {
         const { id } = req.params;
         console.log(`Attempting to delete notepad with id: ${id}`);
@@ -1058,7 +1103,7 @@ app.delete('/api/notepads/:id', async (req, res) => {
         console.log(`Removed notepad:`, removedNotepad);
         
         // Save updated notepads list
-        await fs.writeFile(NOTEPADS_FILE, JSON.stringify(data, null, 2));
+        await writePadList(data);
         console.log('Updated notepads list saved');
 
         // Delete the notepad file using the helper to find correct path
@@ -1088,7 +1133,7 @@ app.delete('/api/notepads/:id', async (req, res) => {
         console.error('Error in delete notepad endpoint:', err);
         res.status(500).json({ error: 'Error deleting notepad' });
     }
-});
+}));
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -1140,7 +1185,7 @@ app.get('/api/search', (req, res) => {
 // Helper function to find a notepad by ID
 async function findNotepadById(id) {
     try {
-        const data = JSON.parse(await fs.readFile(NOTEPADS_FILE, 'utf8'));
+        const data = await readPadList();
         const notepad = data.notepads.find(n => n.id === id);
         return { data, notepad };
     } catch (err) {
