@@ -190,3 +190,17 @@ test('a pad picked while the first one is still opening stays open', async (t) =
     assert.strictEqual(p.editor.value, 'cake');
     assert.strictEqual(p.el('notepad-selector').value, 'b');
 });
+
+test('a very long name is not put in the address', async () => {
+    const p = await open(), shown = [];
+    globalThis.history.pushState = (state, title, url) => shown.push(new URL(url).searchParams.get('id'));
+    await p.pick('b');
+    for (const name of ['Dinner', 'Long '.repeat(1000)]) {
+        await p.el('rename-notepad').fire('click');
+        p.el('rename-input').value = name;
+        await p.el('rename-confirm').fire('click');
+        assert.strictEqual(p.pads[1].name, name.trim());
+        await wait(5);
+    }
+    assert.deepStrictEqual(shown.slice(-2), ['Dinner', 'b']);
+});

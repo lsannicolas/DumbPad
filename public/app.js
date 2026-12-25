@@ -321,6 +321,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         
         const url = new URL(window.location);
         url.searchParams.set('id', notepadName);
+        if (url.href.length > 2000) url.searchParams.set('id', currentNotepadId); // Too long to open again
         
         // Use pushState to update URL without reloading
         window.history.pushState({ notepadName }, '', url.toString());
