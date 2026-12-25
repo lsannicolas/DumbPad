@@ -6,12 +6,13 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const WebSocket = require('ws');
 
 const ROOT = path.join(__dirname, '..');
 const LIST = { notepads: [{ id: 'default', name: 'Default Notepad' }, { id: '1790000000001', name: 'Recipes' }, { id: '1790000000002', name: 'Jobs' }] };
 
 // The real server on a copy of the app, so its data folder is the test's own.
-async function start(t, list = JSON.stringify(LIST)) {
+async function start(t, list = JSON.stringify(LIST), env = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scratch-')), data = path.join(dir, 'data');
     for (const part of ['server.js', 'constants.js', 'package.json', 'config', 'scripts', 'utils', 'public']) fs.cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'));
@@ -22,19 +23,28 @@ async function start(t, list = JSON.stringify(LIST)) {
     await once(free, 'listening');
     const { port } = free.address();
     free.close();
-    const app = spawn(process.execPath, ['server.js'], { cwd: dir, stdio: 'ignore', env: { ...process.env, PORT: port, NODE_ENV: 'test', ALLOWED_ORIGINS: '*', DUMBPAD_PIN: '' } });
+    const app = spawn(process.execPath, ['server.js'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PORT: port, NODE_ENV: 'test', ALLOWED_ORIGINS: '*', DUMBPAD_PIN: '', ...env } });
+    let log = '';
+    for (const out of [app.stdout, app.stderr]) out.on('data', (text) => { log += text; });
     t.after(async () => { app.kill(); if (app.exitCode === null) await once(app, 'exit'); fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${port}`;
     for (let i = 0; i < 200 && !await fetch(`${base}/health`).then(() => true, () => false); i++) await new Promise((r) => setTimeout(r, 25));
-    const ask = async (method, url, body) => {
-        const res = await fetch(base + url, { method, ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+    const ask = async (method, url, body, headers) => {
+        const res = await fetch(base + url, { method, headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers }, body: JSON.stringify(body) });
         return { status: res.status, headers: res.headers, data: await res.json().catch(() => null) };
     };
-    return { ask, data, pads: async () => (await ask('GET', '/api/notepads')).data.notepads_list };
+    const socket = async (options) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, options), heard = [];
+        ws.on('message', (m) => heard.push(JSON.parse(m)));
+        await Promise.race([once(ws, 'open'), once(ws, 'error').then(([err]) => { throw err; })]);
+        t.after(() => ws.terminate());
+        return { heard, tell: (m) => ws.send(typeof m === 'string' ? m : JSON.stringify(m)) };
+    };
+    return { ask, data, socket, log: () => log, pads: async () => (await ask('GET', '/api/notepads')).data.notepads_list };
 }
 const NOTE = '/api/notes/1790000000001';
 
-test('a save on top of newer words is turned away with them; one without a base saves as it always did', async (t) => {
+test('a save on top of newer words is turned away with them', async (t) => {
     const { ask } = await start(t);
     const { data: { version: base } } = await ask('GET', NOTE);
     const mine = await ask('POST', NOTE, { content: 'mine', base });
@@ -43,10 +53,27 @@ test('a save on top of newer words is turned away with them; one without a base 
     const late = await ask('POST', NOTE, { content: 'late', base });
     assert.deepStrictEqual([late.status, late.data.content, late.data.version], [409, 'mine', mine.data.version]);
     assert.strictEqual((await ask('GET', NOTE)).data.content, 'mine');
-    assert.strictEqual((await ask('POST', NOTE, { content: 'an old page' })).status, 200);
-    assert.strictEqual((await ask('GET', NOTE)).data.content, 'an old page');
     assert.strictEqual((await ask('POST', NOTE, {})).status, 400);
-    assert.strictEqual((await ask('GET', NOTE)).data.content, 'an old page');
+    assert.strictEqual((await ask('GET', NOTE)).data.content, 'mine');
+});
+
+test('a page from before versions saves as it did, but newer words it never saw go to a copy first', async (t) => {
+    const { ask, pads } = await start(t);
+    const names = async () => (await pads()).map((p) => p.name), old = async (content) => assert.strictEqual((await ask('POST', NOTE, { content })).status, 200);
+    const text = async (id) => (await ask('GET', `/api/notes/${id}`, undefined, { 'X-Pad-Versions': '1' })).data;
+    await ask('GET', NOTE);
+    for (const content of ['Recipes', 'cake', 'tea']) await old(content);   // its own saves follow on each other
+    assert.deepStrictEqual(await names(), ['Default Notepad', 'Recipes', 'Jobs']);
+    const { version: base } = await text('1790000000001');
+    await ask('POST', NOTE, { content: 'tea and milk', base });
+    await old('tea, bread');
+    assert.deepStrictEqual(await names(), ['Default Notepad', 'Recipes', 'Jobs', 'Recipes (copy)']);
+    assert.strictEqual((await text('1790000000001')).content, 'tea, bread');
+    assert.strictEqual((await text((await pads())[3].id)).content, 'tea and milk');
+    // Nothing is replaced when the newer words are all in it.
+    await ask('POST', NOTE, { content: 'tea', base: (await text('1790000000001')).version });
+    await old('tea and cake');
+    assert.strictEqual((await pads()).length, 4);
 });
 
 test('a deleted pad does not come back under its number', async (t) => {
@@ -56,13 +83,15 @@ test('a deleted pad does not come back under its number', async (t) => {
     assert.strictEqual((await ask('POST', NOTE, { content: 'more', base })).status, 410);
     assert.strictEqual((await ask('GET', NOTE)).status, 404);
     assert.deepStrictEqual((await pads()).map((p) => p.name), ['Default Notepad', 'Jobs']);
-    // A page from before this still keeps its words that way when its owner refuses the delete.
-    assert.strictEqual((await ask('POST', NOTE, { content: 'kept' })).status, 200);
-    assert.strictEqual(fs.readFileSync(path.join(data, '1790000000001.txt'), 'utf8'), 'kept');
+    // Nor for a page from before versions.
+    assert.strictEqual((await ask('POST', NOTE, { content: 'more' })).status, 410);
+    assert.ok(!fs.existsSync(path.join(data, '1790000000001.txt')));
+    assert.strictEqual((await pads()).length, 2);
 });
 
 test('changes to the list at the same moment all land', async (t) => {
     const { ask, pads } = await start(t);
+    await ask('GET', NOTE);
     for (let i = 0; i < 12; i++) {
         const [, , a, b] = await Promise.all([
             ask('PUT', '/api/notepads/1790000000001', { name: `Recipes ${i}` }), ask('PUT', '/api/notepads/1790000000002', { name: `Jobs ${i}` }),
@@ -108,6 +137,14 @@ test('a new pad can bring its text, and asking twice makes one pad', async (t) =
     fs.writeFileSync(path.join(data, 'Dropped.txt'), 'by hand');
     assert.strictEqual((await ask('POST', '/api/notepads', { name: 'Dropped' })).data.name, 'Dropped-1');
     assert.strictEqual(fs.readFileSync(path.join(data, 'Dropped.txt'), 'utf8'), 'by hand');
+    // Also when the pad that file would be is known under another name.
+    await ask('PUT', '/api/notepads/Dropped', { name: 'Archive' });
+    fs.writeFileSync(path.join(data, 'Dropped.txt'), 'a second one');
+    const again = (await ask('POST', '/api/notepads', { name: 'Dropped', content: 'new' })).data;
+    assert.strictEqual(again.name, 'Dropped-2');
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000002', { name: 'Dropped' })).data.name, 'Dropped-3');
+    assert.strictEqual((await ask('GET', '/api/notes/1790000000002')).data.content, 'Jobs text');
+    assert.strictEqual(fs.readFileSync(path.join(data, 'Dropped.txt'), 'utf8'), 'a second one');
     // Names that make the same file name must not share a file.
     await ask('PUT', '/api/notepads/1790000000001', { name: 'a/b' });
     assert.strictEqual((await ask('PUT', '/api/notepads/1790000000002', { name: 'a:b' })).data.name, 'a:b-1');
@@ -127,4 +164,28 @@ test('the browser is told to run only the app\'s own scripts', async (t) => {
     const policy = (await ask('GET', '/api/config')).headers.get('content-security-policy');
     assert.match(policy, /^script-src 'self'( 'sha256-[\w+/=]+')+; /);
     assert.doesNotMatch(policy, /unsafe/);
+});
+
+test('live typing goes to the other pages once, a repeat is only answered, and none of it is logged', async (t) => {
+    const { socket, log } = await start(t);
+    const [a, b] = [await socket(), await socket()], op = { id: 5, type: 'insert', position: 0, text: 'secretword' };
+    const send = (operation) => a.tell({ type: 'operation', operation, notepadId: 'default', userId: 'a' });
+    b.tell({ type: 'cursor', userId: 'b', notepadId: 'default', position: 0 });
+    send(op); send(op);
+    send({ ...op, type: 'delete' }); send(op);      // undo and redo keep the id
+    a.tell('{ "text": "secretword" oops');
+    const of = (page, type) => page.heard.filter((m) => m.type === type);
+    for (let i = 0; i < 200 && !(of(a, 'ack').length === 4 && /message error/.test(log())); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(of(a, 'ack').length, 4);
+    assert.deepStrictEqual(of(b, 'operation').map((m) => m.operation.type), ['insert', 'delete', 'insert']);
+    assert.match(log(), /WebSocket message error/);
+    assert.doesNotMatch(log(), /secretword/);
+});
+
+test('live updates ask for the PIN when there is one', async (t) => {
+    const { ask, socket } = await start(t, undefined, { DUMBPAD_PIN: '4321' });
+    assert.strictEqual((await ask('GET', '/api/notepads')).status, 401);
+    await assert.rejects(socket(), /401/);
+    await assert.rejects(socket({ headers: { Cookie: 'dumbpad_auth=1234' } }), /401/);
+    await socket({ headers: { Cookie: 'theme=dark; dumbpad_auth=4321' } });
 });

@@ -41,7 +41,6 @@ const BASE_URL = process.env.BASE_URL || `http://localhost:${PORT}`;
 const PAGE_HISTORY_COOKIE = 'dumbpad_page_history';
 const PAGE_HISTORY_COOKIE_AGE = process.env.PAGE_HISTORY_COOKIE_AGE || 365; // defaults to 1 Year in days
 const pageHistoryCookieAge = PAGE_HISTORY_COOKIE_AGE * 24 * 60 * 60 * 1000;
-const MAX_FILENAME_COLLISION_ATTEMPTS = 100; // Maximum attempts to resolve filename collisions
 
 let notepads_cache = {
     notepads: [],
@@ -241,13 +240,26 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // Set up WebSocket server on one dedicated path (/ws)
-const wss = createWebSocketServer({ server, validateOrigin });
+const readCookies = cookieParser();
+const wss = createWebSocketServer({ server, validateOrigin, isAllowed: (req) => {
+    readCookies(req, null, () => {});
+    return hasPin(req.cookies);
+} });
 
 // Store all active connections with their user IDs
 const clients = new Map();
 
 // Store operations history for each notepad
 const operationsHistory = new Map();
+
+// The type last passed on of each page's operation. A page from before this one sends an operation again when the answer
+// is slow; undo and redo reuse its id, but turn an insert into a delete and back.
+const passedOn = new Map();
+
+// Tell every open page something
+const tellPages = (message) => clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
+});
 
 // WebSocket connection handling
 wss.on('connection', (ws) => {
@@ -258,7 +270,6 @@ wss.on('connection', (ws) => {
     ws.on('message', (message) => {
         try {
             const data = JSON.parse(message);
-            console.log('Received WebSocket message:', data);
             
             // Store userId when first received
             if (data.userId && !userId) {
@@ -284,6 +295,15 @@ wss.on('connection', (ws) => {
             // Handle different message types
             if (data.type === 'operation' && data.notepadId) {
                 console.log('Operation received from user:', userId);
+                const { id, type } = data.operation, key = `${data.userId}:${id}`;
+                if (passedOn.get(key) === type) {
+                    ws.send(JSON.stringify({ type: 'ack', operationId: id }));
+                    return;
+                }
+                passedOn.delete(key);
+                passedOn.set(key, type);
+                if (passedOn.size > 5000) passedOn.delete(passedOn.keys().next().value);
+
                 // Store operation in history
                 if (!operationsHistory.has(data.notepadId)) {
                     operationsHistory.set(data.notepadId, []);
@@ -373,7 +393,7 @@ wss.on('connection', (ws) => {
                 });
             }
         } catch (error) {
-            console.error('WebSocket message error:', error);
+            console.error('WebSocket message error:', error.name); // The message of a JSON error quotes the pad
         }
     });
 
@@ -629,14 +649,14 @@ app.get('/api/config', (req, res) => {
     });
 });
 
+// Whether these cookies may see the pads: always when no PIN is set
+function hasPin(cookies) {
+    return !PIN || !isValidPin(PIN) || secureCompare(cookies[COOKIE_NAME], PIN);
+}
+
 // Pin protection middleware
 const requirePin = (req, res, next) => {
-    if (!PIN || !isValidPin(PIN)) {
-        return next();
-    }
-
-    const authCookie = req.cookies[COOKIE_NAME];
-    if (!authCookie || !secureCompare(authCookie, PIN)) {
+    if (!hasPin(req.cookies)) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
     next();
@@ -783,12 +803,14 @@ async function indexNotepads() {
 }
 
 // Helper function to generate unique notepad name
-function generateUniqueName(desiredName, existingNotepads) {
+function generateUniqueName(desiredName, existingNotepads, files = []) {
     let uniqueName = desiredName;
     let counter = 1;
     
-    // Check if name already exists, would share another pad's file ("a/b" and "a:b"), or would conflict with default.txt
+    // Check if name already exists, would share another pad's file ("a/b" and "a:b") or take over one of `files`, or would
+    // conflict with default.txt
     while (existingNotepads.some(notepad => sanitizeFilename(notepad.name) === sanitizeFilename(uniqueName)) ||
+           files.includes(`${sanitizeFilename(uniqueName)}.txt`) ||
            sanitizeFilename(uniqueName).toLowerCase() === 'default') {
         uniqueName = `${desiredName}-${counter}`;
         counter++;
@@ -884,6 +906,21 @@ app.get('/api/notepads', async (req, res) => {
     }
 });
 
+// Makes a pad under a name, and a file name, that nothing has yet. Only call it inside oneAtATime.
+async function addPad(name, content, id) {
+    await getNotepadsFromDir(); // Lists files that were dropped in by hand
+    const data = await readPadList();
+    if (!id) for (id = Date.now(); data.notepads.some(n => n.id === String(id)); id++);
+    const uniqueName = generateUniqueName(name || `Notepad ${data.notepads.length + 1}`, data.notepads, await fs.readdir(DATA_DIR));
+    const newNotepad = { id: String(id), name: uniqueName };
+
+    // The text first, under its sanitized name: a list entry must never point at words that did not land.
+    await writeWhole(path.join(DATA_DIR, `${sanitizeFilename(uniqueName)}.txt`), content);
+    data.notepads.push(newNotepad);
+    await writePadList(data);
+    return { ...newNotepad, content, version: padVersion(content) };
+}
+
 // Create new notepad. The page may name it, fill it and choose its id: a request sent again after its answer was lost
 // then gets the pad the first one made, not a second pad.
 app.post('/api/notepads', async (req, res) => {
@@ -893,23 +930,12 @@ app.post('/api/notepads', async (req, res) => {
             return res.status(400).json({ error: 'A notepad needs text' });
         }
         const made = await oneAtATime(async () => {
-            await getNotepadsFromDir(); // Lists files that were dropped in by hand, so the new pad does not take one's place
-            const data = await readPadList();
-            let id = /^\d{13,20}$/.test(wantedId) ? String(wantedId) : null;
-            const already = id && data.notepads.find(n => n.id === id);
-            if (already) {
-                const current = await readPad(await getNotepadFilePath(already, DATA_DIR));
-                return { ...already, content: current, version: padVersion(current) };
-            }
-            if (!id) for (id = Date.now(); data.notepads.some(n => n.id === String(id)); id++);
-            const uniqueName = generateUniqueName(name?.trim() || `Notepad ${data.notepads.length + 1}`, data.notepads);
-            const newNotepad = { id: String(id), name: uniqueName };
-
-            // The text first, under its sanitized name: a list entry must never point at words that did not land.
-            await writeWhole(path.join(DATA_DIR, `${sanitizeFilename(uniqueName)}.txt`), content);
-            data.notepads.push(newNotepad);
-            await writePadList(data);
-            return { ...newNotepad, content, version: padVersion(content) };
+            await ensureDataDir();
+            const id = /^\d{13,20}$/.test(wantedId) ? String(wantedId) : null;
+            const already = id && (await readPadList()).notepads.find(n => n.id === id);
+            if (!already) return addPad(name?.trim(), content, id);
+            const current = await readPad(await getNotepadFilePath(already, DATA_DIR));
+            return { ...already, content: current, version: padVersion(current) };
         });
 
         // Set new notes as the current page in cookies.
@@ -939,12 +965,13 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
         
         // Generate unique name (excluding current notepad from check)
         const otherNotepads = data.notepads.filter(n => n.id !== id);
-        const uniqueName = generateUniqueName(name, otherNotepads);
-        
-        // Get current file path and prepare new file path
         const currentFilePath = await getNotepadFilePath(notepad, DATA_DIR);
+        const otherFiles = (await fs.readdir(DATA_DIR)).filter(file => file !== path.basename(currentFilePath));
+        const uniqueName = generateUniqueName(name, otherNotepads, otherFiles);
+
+        // Prepare new file path
         const sanitizedNewName = sanitizeFilename(uniqueName);
-        let newFilePath = path.join(DATA_DIR, `${sanitizedNewName}.txt`);
+        const newFilePath = path.join(DATA_DIR, `${sanitizedNewName}.txt`);
         
         // Skip file renaming for default notepad - it should always remain default.txt
         const shouldRenameFile = id !== 'default' && notepad.name !== uniqueName && currentFilePath !== newFilePath;
@@ -952,36 +979,6 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
         // Rename the file if needed (but skip for default notepad)
         if (shouldRenameFile) {
             try {
-                // Check if new path already exists
-                try {
-                    await fs.access(newFilePath);
-                    // File exists, we need to generate a different filename
-                    let counter = 1;
-                    let altPath;
-                    let foundAvailablePath = false;
-                    do {
-                        const baseName = sanitizeFilename(`${uniqueName}-${counter}`);
-                        altPath = path.join(DATA_DIR, `${baseName}.txt`);
-                        counter++;
-                        try {
-                            await fs.access(altPath);
-                            // File exists, try next number
-                        } catch {
-                            // File doesn't exist, we can use this path
-                            foundAvailablePath = true;
-                            break;
-                        }
-                    } while (counter < MAX_FILENAME_COLLISION_ATTEMPTS); // Safety limit
-                    
-                    if (!foundAvailablePath) {
-                        throw new Error(`Unable to find available filename after ${MAX_FILENAME_COLLISION_ATTEMPTS} attempts`);
-                    }
-                    
-                    newFilePath = altPath;
-                } catch {
-                    // New path doesn't exist, safe to use
-                }
-                
                 await fs.rename(currentFilePath, newFilePath);
                 console.log(`Renamed notepad file: ${currentFilePath} -> ${newFilePath}`);
             } catch (err) {
@@ -1024,6 +1021,7 @@ app.get('/api/notes/:id', async (req, res) => {
             const { notepad, notePath } = await locatePad(id);
             return { notepad, content: await readPad(notePath) };
         });
+        if (!req.get('X-Pad-Versions')) sawVersion(req, id, padVersion(content));
         // content stays in the answer for pages from before this one had a status to look at.
         if (!notepad) return res.status(404).json({ error: 'This notepad was deleted', content });
         
@@ -1042,30 +1040,53 @@ app.get('/api/notes/:id', async (req, res) => {
     }
 });
 
+// A page or script from before versions sends no base with a save. What each last read or wrote of a pad stands in for
+// it, so its own saves follow on each other. Forgotten with a restart.
+const sawLast = new Map();
+const reader = (req, id) => JSON.stringify([getClientIp(req), req.get('User-Agent'), id]);
+function sawVersion(req, id, version) {
+    const key = reader(req, id);
+    sawLast.delete(key);
+    sawLast.set(key, version);
+    if (sawLast.size > 2000) sawLast.delete(sawLast.keys().next().value);
+}
+
+// Whether a text is another one with something added in one place, so that nothing of it is gone.
+function contains(text, old) {
+    let start = 0, end = 0;
+    while (start < old.length && text[start] === old[start]) start++;
+    while (end < old.length - start && text[text.length - 1 - end] === old[old.length - 1 - end]) end++;
+    return start + end === old.length && text.length >= old.length;
+}
+
 // Save notes for a specific notepad. `base` is the version the words were typed on: when the pad has moved on since,
-// nothing is written and the page gets the newer text to join with its own. A page or script that sends no base
-// is from before that and saves as it always did.
+// nothing is written and the page gets the newer text to join with its own. Without a base the words are written, and
+// newer text they would replace goes to a pad of its own first.
 app.post('/api/notes/:id', async (req, res) => {
     try {
         const { id } = req.params;
         const { content, base } = req.body || {};
         if (typeof content !== 'string') return res.status(400).json({ error: 'No text to save' });
 
-        const [status, answer] = await oneAtATime(async () => {
+        const [status, answer, copied] = await oneAtATime(async () => {
             await ensureDataDir();
             const { notepad, notePath } = await locatePad(id);
-            const version = padVersion(content);
-            if (base !== undefined) {
-                if (!notepad) return [410, { error: 'This notepad was deleted' }];
-                const current = await readPad(notePath), currentVersion = padVersion(current);
-                if (currentVersion === version) return [200, { success: true, version }];
-                if (currentVersion !== base) {
+            if (!notepad) return [410, { error: 'This notepad was deleted' }];
+            const version = padVersion(content), current = await readPad(notePath), currentVersion = padVersion(current);
+            let copied = false;
+            if (currentVersion !== version) {
+                if (base === undefined) {
+                    copied = current.trim() !== '' && sawLast.get(reader(req, id)) !== currentVersion && !contains(content, current);
+                    if (copied) await addPad(`${notepad.name.slice(0, 80)} (copy)`, current);
+                } else if (currentVersion !== base) {
                     return [409, { error: 'This notepad was changed elsewhere', content: current, version: currentVersion }];
                 }
+                await writeWhole(notePath, content);
             }
-            await writeWhole(notePath, content);
-            return [200, { success: true, version }];
+            if (base === undefined) sawVersion(req, id, version);
+            return [200, { success: true, version }, copied];
         });
+        if (copied) tellPages({ type: 'notepad_change' });
         if (status === 200) indexNotepads(); // update searching index
         res.status(status).json(answer);
     } catch (err) {

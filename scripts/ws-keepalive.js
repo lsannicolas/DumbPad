@@ -27,14 +27,15 @@ function keepAlive(wss, intervalMs = 30000) {
     return timer;
 }
 
-function createWebSocketServer({ server, validateOrigin = () => true, intervalMs } = {}) {
+function createWebSocketServer({ server, validateOrigin = () => true, isAllowed = () => true, intervalMs } = {}) {
     const wss = new WebSocket.Server({
         server,
         path: WS_PATH,
         verifyClient: (info, done) => {
             const origin = info.req.headers.origin;
             const isOriginValid = validateOrigin(origin);
-            if (isOriginValid) done(true); // allow the connection
+            if (isOriginValid && isAllowed(info.req)) done(true); // allow the connection
+            else if (isOriginValid) done(false, 401, 'Unauthorized'); // no PIN, no live updates
             else {
                 console.warn('Blocked connection from origin:', { origin });
                 done(false, 403, 'Forbidden'); // reject the connection
