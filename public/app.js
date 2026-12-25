@@ -348,16 +348,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.history.pushState({ notepadName }, '', url.toString());
     }
 
+    // The pad a link names: by its very name, by its id, or by its name in other capitals. In that order, over all pads.
+    function findByLink(pads, wanted) {
+        return pads.find(np => np.name === wanted) || pads.find(np => np.id === wanted)
+            || pads.find(np => np.name.toLowerCase() === wanted.toLowerCase());
+    }
+
     // Handle query parameter selection on initial page load
     function handleQueryParameterSelection(notepadsList, defaultNotepadId) {
         const urlParams = new URLSearchParams(window.location.search);
         const requestedId = urlParams.get('id');
         
         if (requestedId) {
-            // Try to find notepad by ID first, then by name (case-insensitive)
-            const foundNotepad = notepadsList.find(np => 
-                np.id === requestedId || np.name.toLowerCase() === requestedId.toLowerCase()
-            );
+            const foundNotepad = findByLink(notepadsList, requestedId);
             
             if (foundNotepad) {
                 return foundNotepad.id;
@@ -493,10 +496,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         collaborationManager.updateLocalCursor();
     }
 
-    // Another pad is on screen, or none: a box that asked about the one before must not act on this one.
+    // Another pad is on screen, or none: a window that was opened over the one before must not act on this one.
     function padChanged() {
         dialogPad = null;
-        for (const modal of [renameModal, deleteModal]) hideModal(modal);
+        closeAllModals();
         askManager.noteChanged();
     }
 
@@ -1336,10 +1339,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const requestedId = urlParams.get('id');
             
             if (requestedId && currentNotepads.length > 0) {
-                // Find notepad by name (case-insensitive) or ID
-                const foundNotepad = currentNotepads.find(np => 
-                    np.id === requestedId || np.name.toLowerCase() === requestedId.toLowerCase()
-                );
+                const foundNotepad = findByLink(currentNotepads, requestedId);
                 
                 if (foundNotepad && foundNotepad.id !== currentNotepadId) {
                     // Don't update URL again since we're responding to a popstate

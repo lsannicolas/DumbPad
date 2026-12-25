@@ -194,8 +194,9 @@
                 </div>
             </div>
         </dialog>
-        <!-- Fuzzy Search Modal -->
-        <dialog id="search-modal" class="modal" aria-label="Search">
+        <!-- Fuzzy Search Modal. "hidden" is for the styles of before 2026-12-25, which a browser may still keep on its first visit
+             after an update: they show this window without it. -->
+        <dialog id="search-modal" class="modal hidden" aria-label="Search">
             <div class="search-modal-content">
                 <input type="text" id="search-box" aria-label="Search notes" placeholder="Search notes..." autofocus />
                 <ul id="search-results"></ul>

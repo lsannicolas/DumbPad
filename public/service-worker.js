@@ -42,11 +42,12 @@ const getCurrentCacheVersion = async () => {
   return latestCache.replace('DUMBPAD_CACHE_', '');
 };
 
-const installNewCache = async (version) => {
+// Adds the files this version still lacks, and answers how many. Not only to an empty cache: the worker of the version
+// before may have filled this one from its own, older list.
+const completeCache = async (version) => {
   const cacheName = getCacheName(version);
-  console.log("Installing new cache:", cacheName);
-  
   const cache = await caches.open(cacheName);
+  const kept = new Set((await cache.keys()).map(({ url }) => url));
   
   try {
     const response = await fetch("/asset-manifest.json");
@@ -74,9 +75,11 @@ const installNewCache = async (version) => {
       });
     }
     
-    console.log("Assets to cache:", { assetsToCache });
-    await cache.addAll(assetsToCache);
+    const missing = assetsToCache.filter((file) => !kept.has(new URL(file, self.location).href));
+    console.log("Assets to cache:", { missing });
+    await cache.addAll(missing);
     console.log("Cache installation complete for version:", version);
+    return missing.length;
   } catch (error) {
     console.error("Failed to install cache:", error);
     throw error;
@@ -107,13 +110,17 @@ const checkAndUpdateCache = async () => {
   console.log("App version:", appVersion);
   console.log("Cache version:", cacheVersion);
   
-  // A check that was cut short can leave a new cache with nothing in it, or the old one beside the new one. The fetch
-  // handler finds the oldest first, so what is left of an old version always goes.
-  const complete = (await (await caches.open(getCacheName(appVersion))).keys()).length > 0;
-  if (!complete) await installNewCache(appVersion);
+  // A check that was cut short can leave a new cache that lacks files, or the old one beside the new one. The fetch
+  // handler finds the oldest first, so what is left of an old version always goes, once the new one is whole.
+  let added;
+  try {
+    added = await completeCache(appVersion);
+  } catch {
+    return { updated: false, firstInstall: false }; // No connection: the next check tries again
+  }
   const removed = await cleanupOldCaches(appVersion);
   
-  return { updated: !complete || removed.length > 0, firstInstall: !cacheVersion };
+  return { updated: added > 0 || removed.length > 0, firstInstall: !cacheVersion };
 };
 
 self.addEventListener("install", (event) => {
@@ -161,7 +168,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
+    // ignoreVary: a file kept from an answer that varied by origin is still that file, for a script's import too
+    caches.match(event.request, { ignoreVary: true }).then((cachedResponse) => {
       return cachedResponse || fetch(event.request);
     })
   );

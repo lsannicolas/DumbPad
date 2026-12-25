@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const playwright = require('playwright');
-const { start } = require('../start-server');
+const { start, filesOf, freePort, LIST } = require('../start-server');
 
 // What only a real browser shows: where the focus is, what a key does, what a screen reader is told, what has room.
 module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
@@ -10,12 +10,13 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
     const TAB = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';   // Safari's Tab on a Mac passes over buttons
     const focus = (p) => p.evaluate(() => document.activeElement.id);
     // One page on a server of its own, with the pad "Recipes" open.
-    const open = async (t, { width = 1280, before = () => {}, ...more } = {}) => {
-        const server = await start(t), context = await browser.newContext({ baseURL: server.base, viewport: { width, height: 844 }, serviceWorkers: 'block', ...more });
+    const open = async (t, { width = 1280, before = () => {}, server, loses = false, ...more } = {}) => {
+        server ??= await start(t);
+        const context = await browser.newContext({ baseURL: server.base, viewport: { width, height: 844 }, serviceWorkers: 'block', ...more });
         t.after(() => context.close());
         const p = await context.newPage(), wrong = [];
         p.setDefaultTimeout(4000);
-        p.on('pageerror', (err) => wrong.push(err.message));
+        if (!loses) p.on('pageerror', (err) => wrong.push(err.message));   // Safari calls each request that a stop or a reload cut short an error
         t.after(() => assert.deepStrictEqual(wrong, []));
         await before(p, server);
         await p.goto('/?id=Recipes');
@@ -149,5 +150,95 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         await editor.focus();
         assert.deepStrictEqual(await press('Escape', 'x', 'Tab'), ['editor', 'x  Recipes text'], 'typing on takes it back');
         assert.deepStrictEqual(await press('Escape', 'ArrowRight', 'Tab'), ['editor', 'x  R  ecipes text']);
+    });
+
+    await t.test('the back button changes the pad and closes the window that was open over it', async (t) => {
+        const p = await open(t);
+        for (const [button, box] of [['rename-notepad', 'rename-modal'], ['download-notepad', 'download-modal'], ['settings-button', 'settings-modal'], ['search-open', 'search-modal']]) {
+            await p.locator('#notepad-selector').selectOption({ label: 'Jobs' });
+            await p.waitForFunction(() => document.getElementById('editor').value === 'Jobs text');
+            await p.locator(`#${button}`).focus();
+            await p.keyboard.press('Enter');
+            assert.ok(await p.locator(`#${box}`).isVisible());
+            await p.evaluate(() => history.back());
+            await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
+            assert.deepStrictEqual([await p.locator(`#${box}`).isVisible(), await focus(p)], [false, 'editor'], box);
+        }
+    });
+
+    await t.test('a link opens the pad of that very name, not one in other capitals', async (t) => {
+        const pads = [...LIST.notepads, { id: '1790000000003', name: 'recipes' }];
+        const p = await open(t, { server: await start(t, JSON.stringify({ notepads: pads })) }), select = p.locator('#notepad-selector');
+        for (const [link, id] of [['recipes', '1790000000003'], ['Recipes', '1790000000001'], ['jobs', '1790000000002']]) {
+            await p.goto(`/?id=${link}`);
+            await p.waitForFunction(() => !document.getElementById('editor').readOnly);
+            assert.strictEqual(await select.inputValue(), id, link);
+        }
+    });
+
+    await t.test('with the keyboard of a phone up, every window stays above it and scrolls inside', async (t) => {
+        const p = await open(t, { width: 390 }), top = 40, height = 230;
+        await p.evaluate(([top, height]) => {   // What iOS does: only the visible part gets smaller, and may move down
+            Object.defineProperties(visualViewport, { height: { value: height, configurable: true }, offsetTop: { value: top, configurable: true } });
+            visualViewport.dispatchEvent(new Event('resize'));
+        }, [top, height]);
+        await p.route('**/api/search*', (r) => r.fulfill({ json: { results: Array.from({ length: 30 }, (_, i) => ({ id: `${i}`, name: `Found ${i}`, match: 'notepad' })) } }));
+        for (const button of ['rename-notepad', 'delete-notepad', 'download-notepad', 'settings-button', 'search-open']) {
+            await p.locator(`#${button}`).focus();
+            await p.keyboard.press('Enter');
+            const box = p.locator('dialog.visible > div');
+            if (button === 'search-open') { await p.keyboard.type('Found'); await box.locator('li').nth(29).waitFor(); }
+            await box.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+            const places = await box.evaluate((e) => [e, ...e.querySelectorAll('button, input:not([type=radio]), li:last-child')].map((part) => {
+                part.scrollIntoView({ block: 'nearest' });
+                const { top, bottom } = part.getBoundingClientRect();
+                return [part.id || part.className || part.tagName, top, bottom];
+            }));
+            for (const [part, from, to] of places) assert.ok(from >= top && to <= top + height, `${button}: ${part} is at ${from} to ${to}`);
+            await p.keyboard.press('Escape');
+        }
+    });
+
+    // Its browser holds what the version before this one left there; then the server is a new one.
+    for (const vary of [false, true]) await t.test(`an update never shows a stray window, and leaves a whole set of files that works offline${vary ? ' (kept files that vary by origin)' : ''}`, async (t) => {
+        const PORT = await freePort(), BASE_URL = `http://127.0.0.1:${PORT}`;
+        const env = { PORT, BASE_URL, NODE_ENV: 'production', ALLOWED_ORIGINS: vary ? `${BASE_URL},https://scratch.second` : '*' };
+        const old = await start(t, undefined, env, undefined, filesOf(t, 'e30e9f4c15120ee34a7d6bcdb81b50a3a00447a3'));
+        const p = await open(t, { server: old, serviceWorkers: 'allow', loses: true });
+        // [the kept versions, the wanted files that are missing]
+        const kept = () => p.evaluate(async () => {
+            const names = await caches.keys(), cache = await caches.open(names.at(-1) ?? 'none');
+            const urls = (await cache.keys()).map((r) => new URL(r.url).pathname);
+            return [names.length, ['/app.js', '/Assets/kit.css', '/managers/preview.js', '/js/marked/marked.esm.js', '/js/marked-highlight/index.js', '/js/@highlightjs/languages/css.min.js'].filter((url) => !urls.includes(url)), names[0]];
+        }).catch(() => []);   // the page is loading again
+        const until = async (what) => { for (let i = 0; i < 200 && !await what(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(await what(), `never: ${what}; ${JSON.stringify(await kept())}`); };
+        await until(async () => { const [names, missing] = await kept(); return names === 1 && missing.length <= 1; });
+        await p.evaluate(() => navigator.serviceWorker.ready);
+        await p.reload();   // from here on the old worker hands out the old files
+        assert.ok(await p.evaluate(() => !!navigator.serviceWorker.controller));
+        const [, , before] = await kept();
+
+        await old.stop();
+        const now = await start(t, undefined, env);
+        const seen = [];
+        await p.exposeFunction('sawWindow', (id) => seen.push(id));
+        await p.addInitScript(() => setInterval(() => document.querySelectorAll('.modal').forEach((m) => { if (getComputedStyle(m).display !== 'none') window.sawWindow(m.id); }), 20));
+        await p.goto('/?id=Recipes');
+        await until(async () => { const [names, missing, name] = await kept(); return names === 1 && name !== before && missing.length === 0; });
+        await p.waitForTimeout(1200);   // the page loads itself again a second after an update
+        await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
+        assert.deepStrictEqual(seen, []);
+
+        if (vary) await p.evaluate(async () => {   // As the server answered for a while
+            const cache = await caches.open((await caches.keys())[0]);
+            for (const request of await cache.keys()) {
+                const answer = await cache.match(request);
+                await cache.put(request, new Response(await answer.blob(), { headers: { 'Content-Type': answer.headers.get('Content-Type'), Vary: 'Origin' } }));
+            }
+        });
+        await now.stop();
+        await p.locator('#editor').fill('**offline**');
+        await p.locator('#preview-markdown').click();
+        await p.locator('#preview-pane strong').waitFor();
     });
 });
