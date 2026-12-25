@@ -141,7 +141,8 @@
         <main>
             <div id="editor-preview-wrapper" class="editor-preview-wrapper">
                 <div id="editor-container" class="editor-container">
-                    <textarea id="editor" placeholder="Start typing your notes here..." spellcheck="true" autofocus></textarea>
+                    <textarea id="editor" placeholder="Start typing your notes here..." spellcheck="true" autofocus aria-describedby="editor-keys"></textarea>
+                    <span id="editor-keys" hidden>Tab indents. To leave the text, press Escape, then Tab.</span>
                 </div>
                 <div id="resize-handle" class="resize-handle" style="display: none;">
                     <div class="resize-handle-line"></div>

@@ -646,8 +646,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         editor.addEventListener('click', () => collaborationManager.updateLocalCursor());
         editor.addEventListener('scroll', () => cursorManager.updateAllCursors());
 
+        // Escape, and the next Tab leaves the text instead of indenting it. Anything else done in between takes that back.
+        let leaving = false;
+        for (const type of ['pointerdown', 'input', 'blur']) editor.addEventListener(type, () => { leaving = false; });
+
         // Handle tab/shift-tab indentation
         editor.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab' && leaving) {
+                if (e.shiftKey) return; // The browser goes to the button before the text
+                e.preventDefault();
+                copyLinkBtn.focus(); // The first one of the header; after the text there may be none
+                return;
+            }
+            if (!['Shift', 'Alt'].includes(e.key)) leaving = e.key === 'Escape' && !e.isComposing;
             // Intercept undo/redo
             const isUndo = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z';
             const isRedo = ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')));

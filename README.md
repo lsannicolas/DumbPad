@@ -266,6 +266,7 @@ Running containers as non-root users is a security best practice that:
 - 🖨️ Print functionality with auto-expanded collapsible sections
 - 🔍 Fuzzy Search by name or contents
 - 🔄 Real-time saving; words typed offline are kept in the browser and sent later, and a pad changed on two devices keeps both changes
+- ⌨️ Tab indents; Escape, then Tab, leaves the text for the buttons (Shift+Tab for the nearest one)
 - 💽 Add .txt files into data folder to import (requires page refresh)
 - ⚡ Zero dependencies on client-side
 - 🛡️ Built-in security features

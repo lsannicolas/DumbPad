@@ -7,7 +7,7 @@ const { start } = require('../start-server');
 module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
     const browser = await playwright[engine].launch();
     t.after(() => browser.close());
-    const TAB = engine === 'webkit' ? 'Alt+Tab' : 'Tab';   // Safari's Tab passes over buttons, as its user has set it
+    const TAB = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';   // Safari's Tab on a Mac passes over buttons
     const focus = (p) => p.evaluate(() => document.activeElement.id);
     // One page on a server of its own, with the pad "Recipes" open.
     const open = async (t, { width = 1280, before = () => {}, ...more } = {}) => {
@@ -135,5 +135,19 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => l.href.split('/').pop())), ['base.css', 'styles.css', 'preview-styles.css', 'kit.css', 'github.min.css']);
         await p.locator('#preview-markdown').click();
         assert.ok(!await p.locator('#preview-container').isVisible());
+    });
+
+    await t.test('Tab indents; Escape, then Tab, leaves the text for the buttons', async (t) => {
+        const p = await open(t), editor = p.locator('#editor'), at = async () => [await focus(p), await editor.inputValue()];
+        const press = async (...keys) => { for (const key of keys) await p.keyboard.press(key); return at(); };
+        await editor.evaluate((e) => e.setSelectionRange(0, 0));
+        assert.deepStrictEqual(await press('Tab'), ['editor', '  Recipes text']);
+        assert.deepStrictEqual(await press('Shift+Tab'), ['editor', 'Recipes text']);
+        assert.deepStrictEqual(await press('Escape', TAB), ['copy-link', 'Recipes text']);
+        await editor.focus();
+        assert.deepStrictEqual(await press('Escape', `Shift+${TAB}`), ['preview-markdown', 'Recipes text']);
+        await editor.focus();
+        assert.deepStrictEqual(await press('Escape', 'x', 'Tab'), ['editor', 'x  Recipes text'], 'typing on takes it back');
+        assert.deepStrictEqual(await press('Escape', 'ArrowRight', 'Tab'), ['editor', 'x  R  ecipes text']);
     });
 });
