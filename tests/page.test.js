@@ -111,6 +111,23 @@ test('a new pad or a new name that failed says so and changes nothing', async ()
     assert.strictEqual(p.pads[0].name, 'Dinner');
 });
 
+test('the Enter that opens a window does not submit it, a new one does', async () => {
+    const p = await open(), shown = (id) => p.el(id).classList.contains('visible');
+    const named = () => p.pads[0].name;
+    for (const [button, field, box] of [['rename-notepad', 'rename-input', 'rename-modal'], ['settings-button', 'settings-remote-connection-messages', 'settings-modal']]) {
+        await p.el(button).fire('click');
+        p.el('rename-input').value = 'Dinner';
+        await p.el(field).fire('keydown', { key: 'Enter', repeat: true });
+        await p.el(field).fire('keydown', { key: 'Enter', isComposing: true });
+        await p.el(field).fire('keyup', { key: 'Enter' });
+        assert.ok(shown(box), `${box} stays open`);
+        assert.deepStrictEqual([named(), p.said()], [button === 'rename-notepad' ? 'Default' : 'Dinner', button === 'rename-notepad' ? [] : ['Renamed notepad']]);
+        await p.el(field).fire('keydown', { key: 'Enter' });
+        assert.ok(!shown(box), `${box} is done`);
+    }
+    assert.deepStrictEqual([named(), p.said()], ['Dinner', ['Renamed notepad', 'Settings Saved']]);
+});
+
 test('two quick taps on New make one pad', async () => {
     const p = await open();
     const first = p.el('new-notepad').fire('click');

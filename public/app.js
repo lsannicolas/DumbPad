@@ -935,7 +935,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         searchManager.closeModal();
     }
 
+    // Enter pressed here, on purpose: not held down since the button that opened the window, and not the one that
+    // finishes a word in an input method. Listen on keydown: the keyup may belong to a press made before the window opened.
+    const isEnter = (e) => e.key === 'Enter' && !e.repeat && !e.isComposing;
+
     function addNotepadControlsEventListeners() {
+        // A held Enter presses a button once. The window it closes gives the focus back to its button, which would open it again.
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.repeat && e.target.closest?.('button')) e.preventDefault();
+        });
+
         copyLinkBtn.addEventListener('click', copyCurrentNotepadLink);
         
         notepadSelector.addEventListener('change', async (e) => {
@@ -950,8 +959,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             renameInput.value = currentNotepadName;
             showModal(renameModal, renameInput);
         });
-        renameInput.addEventListener('keyup', async (e) => {
-            if (e.key === 'Enter') {
+        renameInput.addEventListener('keydown', async (e) => {
+            if (isEnter(e)) {
+                e.preventDefault();
                 const newName = renameInput.value.trim();
                 if (newName) {
                     if (await renameNotepad(newName)) hideModal(renameModal);
@@ -1044,8 +1054,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             settingsManager.saveSettings();
             hideModal(settingsModal, 'Settings Saved');
         });
-        settingsEnableRemoteConnectionMessages.addEventListener('keyup', (e) => {
-            if (e.key === 'Enter') {
+        settingsEnableRemoteConnectionMessages.addEventListener('keydown', (e) => {
+            if (isEnter(e)) {
+                e.preventDefault();
                 settingsManager.saveSettings();
                 hideModal(settingsModal, 'Settings Saved');
             }
