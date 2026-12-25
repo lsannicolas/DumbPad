@@ -9,13 +9,6 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
     t.after(() => browser.close());
     const TAB = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';   // Safari's Tab on a Mac passes over buttons
     const focus = (p) => p.evaluate(() => document.activeElement.id);
-    // How long the browser takes to draw two frames, and the longest time the page's own script had to wait meanwhile.
-    const drawing = async (t, p, when) => t.diagnostic(`${engine}, ${when}: ${await p.evaluate(() => new Promise((done) => {
-        const since = performance.now(); let last = since, busy = 0, drawn = false;
-        const tick = () => { const now = performance.now(); busy = Math.max(busy, now - last); last = now; if (!drawn) setTimeout(tick); };
-        tick();
-        requestAnimationFrame(() => requestAnimationFrame(() => { drawn = true; done(`two frames in ${Math.round(performance.now() - since)} ms, script waited ${Math.round(busy)} ms`); }));
-    }))}`);
     // One page on a server of its own, with the pad "Recipes" open.
     const open = async (t, { width = 1280, before = () => {}, server, loses = false, ...more } = {}) => {
         server ??= await start(t);
@@ -28,15 +21,14 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         await before(p, server);
         await p.goto('/?id=Recipes');
         if (!more.unready) await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
+        // Drawn once, before anything is clicked: a click waits for two frames, and WebKit without a graphics card (GitHub's machines)
+        // was seen to need 3.8 s for the first two of this page while its script had nothing to do.
+        await p.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
         return Object.assign(p, { server });
     };
 
     await t.test('Enter opens a window and does nothing more; a new Enter submits it', async (t) => {
-        const blank = await browser.newPage();
-        await drawing(t, blank, 'an empty page');
-        await blank.close();
         const p = await open(t), changes = [];
-        await drawing(t, p, 'the page has loaded');
         p.on('request', (r) => { if (r.method() !== 'GET') changes.push(r.method()); });
         for (const [button, name, field] of [['rename-notepad', 'Rename Notepad', 'rename-input'], ['settings-button', 'Settings', 'settings-remote-connection-messages']]) {
             const box = p.getByRole('dialog', { name });
@@ -45,10 +37,8 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
                 await how();
                 assert.ok(await box.isVisible());
                 assert.strictEqual(await focus(p), field);
-                await drawing(t, p, `${name} is open`);
                 await p.keyboard.press('Escape');
                 assert.ok(!await box.isVisible());
-                await drawing(t, p, `${name} is closed`);
             }
             await p.locator(`#${button}`).focus();
             await p.keyboard.down('Enter'); await p.keyboard.down('Enter'); await p.keyboard.down('Enter');   // held down
@@ -218,13 +208,15 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         const env = { PORT, BASE_URL, NODE_ENV: 'production', ALLOWED_ORIGINS: vary ? `${BASE_URL},https://scratch.second` : '*' };
         const old = await start(t, undefined, env, undefined, filesOf(t, 'e30e9f4c15120ee34a7d6bcdb81b50a3a00447a3'));
         const p = await open(t, { server: old, serviceWorkers: 'allow', loses: true });
-        // [the kept versions, the wanted files that are missing]
+        const said = [], began = Date.now(), workers = () => p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return ['installing', 'waiting', 'active'].map((s) => r?.[s]?.state); });
+        for (const [type, text] of [['load', () => 'load'], ['console', (m) => m.text().slice(0, 120)]]) p.on(type, (m) => said.push(`${Date.now() - began} ${text(m)}`));
+        // [how many versions are kept, the wanted files that are missing, the oldest version]
         const kept = () => p.evaluate(async () => {
             const names = await caches.keys(), cache = await caches.open(names.at(-1) ?? 'none');
             const urls = (await cache.keys()).map((r) => new URL(r.url).pathname);
             return [names.length, ['/app.js', '/Assets/kit.css', '/managers/preview.js', '/js/marked/marked.esm.js', '/js/marked-highlight/index.js', '/js/@highlightjs/languages/css.min.js'].filter((url) => !urls.includes(url)), names[0]];
         }).catch(() => []);   // the page is loading again
-        const until = async (what) => { for (let i = 0; i < 200 && !await what(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(await what(), `never: ${what}; ${JSON.stringify(await kept())}`); };
+        const until = async (what) => { for (let i = 0; i < 200 && !await what(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(await what(), `never: ${what}; ${JSON.stringify([await kept(), await workers(), said])}`); };
         await until(async () => { const [names, missing] = await kept(); return names === 1 && missing.length <= 1; });
         await p.evaluate(() => navigator.serviceWorker.ready);
         await p.reload();   // from here on the old worker hands out the old files

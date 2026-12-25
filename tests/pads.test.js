@@ -260,13 +260,16 @@ test('a note about a rename never joins a file that was put in the folder by han
 });
 
 test('a note about a rename that holds something else is said in the log and removed', async (t) => {
-    const { data } = await start(t);
+    const { data, stop } = await start(t);
+    await stop(); // Or it would take the note itself
     for (const note of ['null', '7', '"text"', '[]', '{}', '{"id":"1790000000001","from":"Recipes.txt","name":7}', '{"id":"179']) {
         fs.writeFileSync(path.join(data, '.renaming.json'), note);
         const next = await start(t, undefined, {}, data);
         assert.deepStrictEqual((await next.pads()).map((p) => p.name), ['Default Notepad', 'Recipes', 'Jobs'], note);
         assert.ok(!fs.existsSync(path.join(next.data, '.renaming.json')), note);
-        assert.match(next.log(), /note about the last rename is damaged/, note);
+        const said = /note about the last rename is damaged/;
+        for (let i = 0; i < 200 && !said.test(next.log()); i++) await new Promise((r) => setTimeout(r, 10));   // the log comes by its own way
+        assert.match(next.log(), said, note);
     }
 });
 
