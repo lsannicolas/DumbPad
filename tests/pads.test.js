@@ -151,6 +151,47 @@ test('a new pad can bring its text, and asking twice makes one pad', async (t) =
     assert.strictEqual((await ask('GET', NOTE)).data.content, 'Recipes text');
 });
 
+test('a name too long for a file is kept whole, and two that begin alike stay two pads', async (t) => {
+    const { ask, pads, data } = await start(t);
+    const long = '\u{1F9C1} Ideas / plans '.repeat(60), names = [`${long}one`, `${long}two`], ids = [];
+    for (const name of names) {
+        const made = await ask('POST', '/api/notepads', { name, content: `words of ${name.slice(-3)}` });
+        assert.deepStrictEqual([made.status, made.data?.name], [200, name]);
+        ids.push(made.data.id);
+    }
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000001', { name: `${long}three` })).data.name, `${long}three`);
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000002', { name: names[0] })).data.name, `${names[0]}-1`, 'the same name twice');
+    const texts = async () => Promise.all([...ids, '1790000000001', '1790000000002'].map(async (id) => (await ask('GET', `/api/notes/${id}`)).data.content));
+    assert.deepStrictEqual(await texts(), ['words of one', 'words of two', 'Recipes text', 'Jobs text']);
+    assert.strictEqual((await pads()).length, 5, 'no file is taken for a pad of its own');
+    const files = fs.readdirSync(data).filter((file) => file.endsWith('.txt'));
+    assert.strictEqual(files.length, 5);
+    for (const file of files) assert.ok(Buffer.byteLength(file) <= 255 && !file.includes('\uFFFD'), file);
+    await ask('PUT', `/api/notepads/${ids[0]}`, { name: 'Short' });
+    await ask('DELETE', `/api/notepads/${ids[1]}`);
+    assert.strictEqual(fs.readFileSync(path.join(data, 'Short.txt'), 'utf8'), 'words of one');
+    assert.strictEqual((await pads()).length, 4);
+    // The longest name that always fitted keeps its file.
+    const fits = 'x'.repeat(251);
+    fs.writeFileSync(path.join(data, `${fits}.txt`), 'by hand');
+    assert.strictEqual((await pads())[4].name, fits);
+    assert.strictEqual((await ask('GET', `/api/notes/${fits}`)).data.content, 'by hand');
+});
+
+test('a search finds what was saved just before it', async (t) => {
+    const { ask, data } = await start(t);
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(data, `More ${i}.txt`), 'filler '.repeat(20000)); // so that reading takes a moment
+    const finds = async (word) => (await ask('GET', `/api/search?query=${word}`)).data.results.some((r) => r.id === '1790000000001');
+    let { data: { version: base } } = await ask('GET', NOTE);
+    for (const word of ['zucchini', 'quinoa']) {
+        base = (await ask('POST', NOTE, { content: word, base })).data.version;
+        assert.ok(await finds(word), word);
+    }
+    assert.ok(!await finds('zucchini'));
+    await ask('DELETE', '/api/notepads/1790000000001');
+    assert.ok(!await finds('quinoa'));
+});
+
 test('a pad of a few megabytes is saved, a longer one is refused as too long', async (t) => {
     const { ask } = await start(t);
     const { data: { version: base } } = await ask('GET', NOTE);

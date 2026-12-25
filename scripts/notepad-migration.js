@@ -1,5 +1,8 @@
 const fs = require('fs').promises;
 const path = require('path');
+const crypto = require('crypto');
+
+const LONGEST = 255 - '.txt'.length; // bytes a file system takes for one name, less the ending
 
 /**
  * Helper function to sanitize filename for file system
@@ -8,7 +11,17 @@ const path = require('path');
  */
 function sanitizeFilename(name) {
     // Replace invalid filesystem characters with underscores
-    return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+    const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+    if (Buffer.byteLength(safe) <= LONGEST) return safe;
+    // Too long for a file: its beginning, and a mark made from all of it, so two names that begin alike stay two files.
+    const mark = `-${crypto.createHash('sha256').update(safe).digest('hex').slice(0, 16)}`;
+    let start = '', bytes = mark.length;
+    for (const letter of safe) {
+        bytes += Buffer.byteLength(letter);
+        if (bytes > LONGEST) break;
+        start += letter;
+    }
+    return start + mark;
 }
 
 /**
