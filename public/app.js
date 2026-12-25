@@ -6,10 +6,8 @@ import SearchManager from './managers/search.js';
 import StorageManager from './managers/storage.js';
 import SettingsManager from './managers/settings.js'
 import ConfirmationManager from './managers/confirmation.js';
-import { PreviewManager } from './managers/preview.js';
 import { AskManager } from './managers/ask.js';
 import { PadSaver, newPadId } from './managers/pad-saver.js';
-import { marked } from '/js/marked/marked.esm.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     const DEBUG = false;
@@ -77,18 +75,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         return fetchWithPin(url);
     }, selectNotepad, { show: showModal, hide: hideModal });
     
-    // Initialize preview manager
-    const previewManager = new PreviewManager({
-        editor,
-        editorContainer,
-        previewContainer,
-        previewPane,
-        previewMarkdownBtn,
-        toaster,
-        collaborationManager: null, // Will be set after collaboration manager is created
-        marked
+    // The Markdown preview, with its reader and styles: loaded when it is first wanted, for only then is it needed.
+    let previewManager = null, previewComing = null;
+    const loadPreview = () => previewComing ??= (async () => {
+        const [{ PreviewManager }, { marked }] = await Promise.all([import('./managers/preview.js'), import('/js/marked/marked.esm.js'), loadPreviewStyles()]);
+        const manager = new PreviewManager({ editor, editorContainer, previewContainer, previewPane, previewMarkdownBtn, toaster, collaborationManager, marked });
+        manager.DEBUG = DEBUG;
+        await manager.initializeMarkdown(currentTheme);
+        manager.addEventListeners();
+        return previewManager = manager;
+    })().catch((err) => {
+        previewComing = null; // The next time tries again
+        throw err;
     });
-    previewManager.DEBUG = DEBUG;
+
+    function loadPreviewStyles() {
+        return new Promise((resolve, reject) => {
+            const kit = document.querySelector('link[href="Assets/kit.css"]'); // Its rules go over the preview's
+            kit.before(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'Assets/preview-styles.css', onload: resolve,
+                onerror() { this.remove(); reject(new Error('No styles for the preview')); } }));
+        });
+    }
+
+    async function showPreview(...how) {
+        try {
+            await (await loadPreview()).toggleMarkdownPreview(...how);
+        } catch (err) {
+            console.error('Error loading the preview:', err);
+            toaster.show('Could not open the preview. Check your connection.', 'error', false, 4000);
+        }
+    }
 
     // Generate user ID and color
     const userId = Math.random().toString(36).substring(2, 15);
@@ -227,9 +243,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         fitViewport();
     }
     
-    // Set collaboration manager reference in preview manager
-    previewManager.collaborationManager = collaborationManager;
-
     // Generate a deterministic color for the user based on their ID
     function getRandomColor(userId) {
         const colors = [
@@ -458,7 +471,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveRedoStack(redoStack = []);
         }
         askManager.noteChanged();
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
     }
 
     // The person changed the text: keep the words first, then show the change to the other pages and make it a step to undo.
@@ -476,7 +489,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveUndoStack(undoStack);
             saveRedoStack(redoStack = []);
         }
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
         collaborationManager.updateLocalCursor();
     }
 
@@ -619,7 +632,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const text = editor.value;
         editor.value = previousEditorValue = operationsManager.applyOperation(operation, text);
         debouncedSave(editor.value);
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
         to.push(getInverseOperation(operation));
         saveUndoStack(undoStack);
         saveRedoStack(redoStack);
@@ -809,7 +822,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         try {
             const { formattedContent, mainStyles, previewStyles, highlightStyles, printStyles } = 
-                await previewManager.preparePrintContent(content, notepadName, currentSettings, currentTheme);
+                await (await loadPreview()).preparePrintContent(content, notepadName, currentSettings, currentTheme);
             
             printWindow.document.write(`
                 <!DOCTYPE html>
@@ -885,7 +898,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         editor.value = padSaver.open(id, data);
         editor.readOnly = false;
         previousEditorValue = editor.value;
-        previewManager.updatePreviewIfActive(editor.value);
+        previewManager?.updatePreviewIfActive(editor.value);
 
         // Load undo/redo stacks for the selected notepad
         undoStack = loadUndoStack(id);
@@ -1178,8 +1191,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             document.documentElement.setAttribute('data-theme', currentTheme);
             document.documentElement.setAttribute('data-ui-scheme', currentTheme);
             document.getElementById('theme-color')?.setAttribute('content', currentTheme === 'dark' ? '#0a0d13' : '#eef1f7');
-            previewManager.updateHighlightTheme(currentTheme);
-            previewManager.updatePreviewStyles();
+            previewManager?.updateHighlightTheme(currentTheme);
+            previewManager?.updatePreviewStyles();
             storageManager.save(THEME_KEY, currentTheme);
         });
     }
@@ -1332,7 +1345,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         addShortcutEventListeners();
         addBrowserNavigationListener();
         searchManager.addEventListeners();
-        previewManager.addEventListeners();
+        previewMarkdownBtn.addEventListener('click', () => showPreview(true));
     }
 
     function detectOS() {
@@ -1388,7 +1401,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function applySettings(currentSettings) {
         // Use the new preview mode setting directly
         const previewMode = currentSettings.defaultMarkdownPreviewMode || 'off';
-        previewManager.toggleMarkdownPreview(false, previewMode, false);
+        if (previewManager || previewComing || previewMode !== 'off') showPreview(false, previewMode, false);
     };
 
     // Initialize the app
@@ -1401,24 +1414,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         fetch(`/api/config`)
             .then(response => response.json())
-            .then(config => { // Load config and initialize markdown functionality
+            .then(config => {
                 if (config.error) throw new Error(config.error);
 
                 document.getElementById('page-title').textContent = config.siteTitle;
                 document.getElementById('header-title').textContent = config.siteTitle;
                 if (config.ai) askManager.enable();
-                
-                return previewManager.initializeMarkdown(currentTheme, editor.value);
             })
             .catch(err => {
                 console.error('Error loading site configuration:', err);
             })
-            .then(startPads) // Load notepads after config and markdown is initialized
+            .then(startPads)
             .then(() => padSaver.retry()); // Words an earlier page could not send, for any pad
         
         applySettings(appSettings);
-        previewManager.updatePreviewStyles();
-        previewManager.updateHighlightTheme(currentTheme);
         await registerServiceWorker();
     };
 

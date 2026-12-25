@@ -57,6 +57,7 @@ const installNewCache = async (version) => {
       "/js/marked/marked.esm.js",
       "/js/marked-extended-tables/index.js",
       "/js/marked-alert/index.js",
+      "/js/marked-highlight/index.js",
       "/js/@highlightjs/highlight.min.js",
       "/css/@highlightjs/github.min.css",
       "/css/@highlightjs/github-dark.min.css",

@@ -6,6 +6,7 @@
 #preview-pane {
   /* white-space: pre-wrap; */
   font-family: sans-serif;
+  overflow-wrap: anywhere; /* A long link goes on over more lines instead of making the page slide */
 }
 
 /* Image sizing in markdown preview */
@@ -264,12 +265,23 @@ code {
   /* border-collapse: collapse; */
   border-spacing: 0;
   max-width: 100%;
+  /* Words stay whole in the columns: a table that is too wide scrolls inside itself */
+  display: block;
+  width: fit-content;
+  overflow-wrap: normal;
   margin: 1.5rem 0;
   font-size: 0.9em;
   background-color: var(--textarea-bg);
   border: 1px solid var(--secondary-color);
   border-radius: 6px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+@media print {
+  /* Paper does not scroll */
+  #preview-pane table {
+    display: table;
+    overflow-wrap: anywhere;
+  }
 }
 
 #preview-pane table th,

@@ -103,4 +103,37 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         await p.getByRole('status').filter({ hasText: 'Not renamed.' }).waitFor();
         assert.ok(await p.locator('#rename-modal').isVisible());
     });
+
+    await t.test('no header button moves when the pads arrive, and nothing of the preview is loaded', async (t) => {
+        for (const width of [820, 1440]) {
+            let arrive, asked = [];
+            const held = new Promise((r) => { arrive = r; });
+            const p = await open(t, { width, unready: true, before: async (page) => {
+                page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+                await page.route(/\/api\/(config|notepads)$/, async (r) => { await held; await r.continue(); });
+            } });
+            const at = () => p.evaluate(() => [...document.querySelectorAll('header button')].map((b) => b.getBoundingClientRect().x));
+            const before = await at();
+            arrive();
+            await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
+            assert.deepStrictEqual(await at(), before, `${width} px`);
+            assert.deepStrictEqual(asked.filter((url) => /preview|marked|highlight/.test(url)), []);
+        }
+    });
+
+    await t.test('the preview opens, is never wider than its box, and lets a wide table scroll inside itself', async (t) => {
+        const p = await open(t, { width: 390 }), cell = 'word'.repeat(15);
+        await p.locator('#editor').fill(`# Title\n\nSee https://example.com/${'long'.repeat(40)} and **bold**.\n\n| a | b |\n|---|---|\n| ${cell} | ${cell} |\n\n\`\`\`js\nconst ${'x'.repeat(200)} = 1;\n\`\`\``);
+        for (const mode of ['split-view', 'preview-only']) {
+            await p.locator('#preview-markdown').click();
+            await p.locator(`#editor-preview-wrapper.${mode} #preview-pane pre code .hljs-keyword`).waitFor();
+            const [box, table] = await p.evaluate(() => ['#preview-container', '#preview-pane table'].map((s) => { const e = document.querySelector(s); return e.scrollWidth - e.clientWidth; }));
+            assert.ok(box <= 0, `${mode}: ${box} px too wide`);
+            assert.ok(table > 0, 'the table scrolls');
+        }
+        // The kit's rules still go over the preview's own
+        assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => l.href.split('/').pop())), ['base.css', 'styles.css', 'preview-styles.css', 'kit.css', 'github.min.css']);
+        await p.locator('#preview-markdown').click();
+        assert.ok(!await p.locator('#preview-container').isVisible());
+    });
 });

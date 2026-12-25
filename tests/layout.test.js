@@ -11,6 +11,6 @@ test('the Ask bar keeps clear of the home strip, the camera side and the folded 
 });
 
 test('the note name gives way before a header button leaves the bar, and gets room on the narrowest screens', () => {
-    assert.match(css, /#notepad-selector \{ min-width: 0; \}/);
+    assert.match(css, /#notepad-selector \{ width: 16rem; min-width: 0; \}/);
     assert.match(css, /@media \(max-width: 500px\) \{\s*\.header-right, \.notepad-controls-wrapper \{ display: contents; \}/);
 });

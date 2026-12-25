@@ -787,10 +787,6 @@ export class PreviewManager {
      * Add event listeners for preview functionality
      */
     addEventListeners() {
-        this.previewMarkdownBtn.addEventListener('click', () => {
-            this.toggleMarkdownPreview(true);
-        });
-        
         // Handle window resize to switch between mobile and desktop layouts
         window.addEventListener('resize', () => {
             if (this.previewMode === 'split') {

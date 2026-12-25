@@ -480,13 +480,17 @@ function secureCompare(a, b) {
     }
 }
 
+// The page with the site's own title in it from the start: put in later, it would push the header's buttons aside
+const INDEX_PAGE = require('fs').readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')
+    .replace(/(<title[^>]*>|<div id="header-title"[^>]*>)[^<]*/g, (_, tag) => tag + SITE_TITLE.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+
 // Main app route with PIN check
 app.get('/', (req, res) => {
     const pin = process.env.DUMBPAD_PIN;
     
     // Skip PIN if not configured
     if (!pin || !isValidPin(pin)) {
-        return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+        return res.type('html').send(INDEX_PAGE);
     }
 
     // Check PIN cookie
@@ -498,7 +502,7 @@ app.get('/', (req, res) => {
         return res.redirect(`/login?redirect=${redirectParam}`);
     }
 
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    res.type('html').send(INDEX_PAGE);
 });
 
 // Serve the pwa/asset manifest

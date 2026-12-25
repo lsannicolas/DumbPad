@@ -180,7 +180,8 @@ header {
 @media (min-width: 701px) {
   .header-right, .notepad-controls-wrapper, #new-notepad, #save-status { flex: none; }
   .notepad-controls, .select-wrapper { min-width: 0; }
-  #notepad-selector { min-width: 0; }
+  /* As wide before the pads' names are there as after, so no button moves under a finger. */
+  #notepad-selector { width: 16rem; min-width: 0; }
 }
 /* Too narrow for the title as well (a phone on its side, a small iPad upright): it is the tab's name, so it goes. */
 @media (min-width: 701px) and (max-width: 900px) {

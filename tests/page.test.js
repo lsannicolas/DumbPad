@@ -1,12 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const { registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 // The page's own script, run on just enough of a page: elements that keep values, classes and listeners.
 const ROOT = path.join(__dirname, '..');
-registerHooks({ resolve: (name, context, next) => next(name === '/js/marked/marked.esm.js' ? pathToFileURL(path.join(ROOT, 'node_modules/marked/lib/marked.esm.js')).href : name, context) });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what) => { for (let i = 0; i < 300 && !what(); i++) await wait(10); assert.ok(what(), `never: ${what}`); };
 
