@@ -12,13 +12,14 @@ const ROOT = path.join(__dirname, '..');
 const LIST = { notepads: [{ id: 'default', name: 'Default Notepad' }, { id: '1790000000001', name: 'Recipes' }, { id: '1790000000002', name: 'Jobs' }] };
 
 // The real server on a copy of the app, so its data folder is the test's own.
-async function start(t, list = JSON.stringify(LIST), env = {}) {
+async function start(t, list = JSON.stringify(LIST), env = {}, from) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scratch-')), data = path.join(dir, 'data');
     for (const part of ['server.js', 'constants.js', 'package.json', 'config', 'scripts', 'utils', 'public']) fs.cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'));
     fs.mkdirSync(data);
     fs.writeFileSync(path.join(data, 'notepads.json'), list);
     for (const name of ['default', 'Recipes', 'Jobs']) fs.writeFileSync(path.join(data, `${name}.txt`), `${name} text`);
+    if (from) { fs.rmSync(data, { recursive: true }); fs.cpSync(from, data, { recursive: true }); }   // go on where another one stopped
     const free = net.createServer().listen(0, '127.0.0.1');
     await once(free, 'listening');
     const { port } = free.address();
@@ -26,7 +27,7 @@ async function start(t, list = JSON.stringify(LIST), env = {}) {
     const app = spawn(process.execPath, ['server.js'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PORT: port, NODE_ENV: 'test', ALLOWED_ORIGINS: '*', DUMBPAD_PIN: '', ...env } });
     let log = '';
     for (const out of [app.stdout, app.stderr]) out.on('data', (text) => { log += text; });
-    t.after(async () => { app.kill(); if (app.exitCode === null) await once(app, 'exit'); fs.rmSync(dir, { recursive: true, force: true }); });
+    t.after(async () => { if (app.exitCode === null && app.signalCode === null) { app.kill(); await once(app, 'exit'); } fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${port}`;
     for (let i = 0; i < 200 && !await fetch(`${base}/health`).then(() => true, () => false); i++) await new Promise((r) => setTimeout(r, 25));
     const ask = async (method, url, body, headers) => {
@@ -40,7 +41,7 @@ async function start(t, list = JSON.stringify(LIST), env = {}) {
         t.after(() => ws.terminate());
         return { heard, tell: (m) => ws.send(typeof m === 'string' ? m : JSON.stringify(m)) };
     };
-    return { ask, data, socket, log: () => log, pads: async () => (await ask('GET', '/api/notepads')).data.notepads_list };
+    return { ask, app, data, socket, log: () => log, pads: async () => (await ask('GET', '/api/notepads')).data.notepads_list };
 }
 const NOTE = '/api/notes/1790000000001';
 
@@ -256,5 +257,41 @@ test('only pages of its own addresses may save or follow live typing; scripts, l
         for (const headers of [{}, { Referer: `${evil}/` }]) assert.strictEqual((await ask('GET', '/', undefined, headers)).status, 200);
         assert.strictEqual(/ALLOWED_ORIGINS is not set: only pages from https:\/\/scratch\.example /.test(log()), !ALLOWED_ORIGINS);
         assert.strictEqual(/Ignoring an address that is not a website.*: not a website/.test(log()), !!ALLOWED_ORIGINS);
+    }
+});
+
+test('a stop at any point of a rename leaves one pad with its text', async (t) => {
+    const hook = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'scratch-stop-')), 'stop.js');
+    t.after(() => fs.rmSync(path.dirname(hook), { recursive: true }));
+    // Every step of a rename ends with one move of a file. This stops the server right before the nth.
+    fs.writeFileSync(hook, `const fs = require('fs').promises, move = fs.rename; let step = 0;
+        fs.rename = (from, to) => {
+            if (step || to.endsWith('.renaming.json')) step++;
+            if (step === Number(process.env.STOP_AT)) process.kill(process.pid, 'SIGKILL');
+            return move(from, to);
+        };`);
+    const seen = [];
+    for (let step = 1; step <= 4; step++) {
+        const first = await start(t, undefined, { NODE_OPTIONS: `--require ${hook}`, STOP_AT: step });
+        const renamed = await first.ask('PUT', '/api/notepads/1790000000001', { name: 'New name' }).catch(() => null);
+        if (renamed) { seen.push('answered'); break; }
+        if (first.app.signalCode === null) await once(first.app, 'exit');
+        const { ask, pads, data } = await start(t, undefined, {}, first.data);
+        const list = await pads();
+        assert.deepStrictEqual([list.length, list[1].id, (await ask('GET', NOTE)).data.content], [3, '1790000000001', 'Recipes text'], `stopped before step ${step}`);
+        assert.ok(!fs.existsSync(path.join(data, '.renaming.json')));
+        seen.push(list[1].name);
+    }
+    assert.deepStrictEqual(seen, ['Recipes', 'Recipes', 'New name', 'answered']);
+});
+
+test('a note about a rename never joins a file that was put in the folder by hand', async (t) => {
+    const { data } = await start(t);
+    fs.writeFileSync(path.join(data, 'By hand.txt'), 'hand');
+    for (const note of [{ id: '1790000000001', from: 'Recipes.txt', name: 'By hand' }, { id: 'gone', from: 'x.txt', name: 'By hand' }, 'damaged']) {
+        fs.writeFileSync(path.join(data, '.renaming.json'), JSON.stringify(note).slice(0, note === 'damaged' ? 4 : undefined));
+        const next = await start(t, undefined, {}, data);
+        assert.deepStrictEqual((await next.pads()).map((p) => p.name).sort(), ['By hand', 'Default Notepad', 'Jobs', 'Recipes']);
+        assert.strictEqual((await next.ask('GET', NOTE)).data.content, 'Recipes text');
     }
 });

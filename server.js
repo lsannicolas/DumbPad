@@ -694,6 +694,28 @@ async function readPadList() {
 }
 const writePadList = (data) => writeWhole(NOTEPADS_FILE, JSON.stringify(data, null, 2));
 
+// A rename moves the pad's file and then writes the list, and the server may stop in between. So it is noted first, here,
+// and whatever reads the folder next ends it: a listed pad whose file is gone while the new one is there gets the new name.
+const RENAMING_FILE = path.join(DATA_DIR, '.renaming.json');
+const noteRename = (id, from, name) => writeWhole(RENAMING_FILE, JSON.stringify({ id, from, name }));
+async function endRename() {
+    const note = await fs.readFile(RENAMING_FILE, 'utf8').catch((err) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+    });
+    if (note === null) return;
+    const files = await fs.readdir(DATA_DIR), data = await readPadList();
+    let id, from, name = '';
+    try { ({ id, from, name } = JSON.parse(note)); } catch { console.error('The note about the last rename is damaged and is left out'); }
+    const notepad = data.notepads.find(n => n.id === id), file = `${sanitizeFilename(name)}.txt`;
+    if (notepad && notepad.name !== name && !files.includes(from) && files.includes(file)) {
+        notepad.name = name;
+        await writePadList(data);
+        console.log(`Finished a rename that was cut short: ${from} -> ${file}`);
+    }
+    await fs.rm(RENAMING_FILE, { force: true });
+}
+
 // A pad's text. A listed pad whose file is not there yet is empty; any other failure is an error, not an empty pad.
 const readPad = (filePath) => fs.readFile(filePath, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return '';
@@ -715,6 +737,7 @@ async function ensureDataDir() {
             console.log('Creating new notepads.json');
             await writePadList({ notepads: [{ id: 'default', name: 'Default Notepad' }] });
         }
+        await endRename();
 
         // Ensure default notepad file exists
         await migrateDefaultNotepad(DATA_DIR);
@@ -965,6 +988,7 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
     try {
         const { id } = req.params;
         const { name } = req.body;
+        await ensureDataDir(); // Ends an earlier rename before this one takes the place of its note
         const { data, notepad } = await findNotepadById(id);
         if (!notepad) {
             return res.status(404).json({ error: 'Notepad not found' });
@@ -986,6 +1010,7 @@ app.put('/api/notepads/:id', (req, res) => oneAtATime(async () => {
         // Rename the file if needed (but skip for default notepad)
         if (shouldRenameFile) {
             try {
+                await noteRename(id, path.basename(currentFilePath), uniqueName);
                 await fs.rename(currentFilePath, newFilePath);
                 console.log(`Renamed notepad file: ${currentFilePath} -> ${newFilePath}`);
             } catch (err) {
