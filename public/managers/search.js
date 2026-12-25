@@ -106,14 +106,18 @@ export default class SearchManager {
 
   addEventListeners() {
     this.openSearchBtn.addEventListener("click", this.openModal.bind(this));
-    this.searchBox.addEventListener("input", this.debounce((e) => {
+    const searchSoon = this.debounce((e) => {
       if (!e.target.value) {
         this.clearResults();
         return;
       }
 
       this.search(e.target.value);
-    }));
+    });
+    this.searchBox.addEventListener("input", (e) => {
+      this.turn++; // the answer to what stood here before is no longer wanted
+      searchSoon(e);
+    });
     
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape")

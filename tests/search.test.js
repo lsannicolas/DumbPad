@@ -4,10 +4,11 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 test('only the answer to the last search is shown, and each search asks the server', async () => {
-    const element = () => ({ kids: [], dataset: {}, classList: { add() {}, remove() {}, contains: () => false }, append() {}, addEventListener() {}, focus() {},
+    const element = () => ({ kids: [], on: {}, dataset: {}, classList: { add() {}, remove() {}, contains: () => false }, append() {}, addEventListener(name, run) { this.on[name] = run; }, focus() {},
         replaceChildren(...kids) { this.kids = kids; }, querySelectorAll() { return this.kids; } });
     const list = element();
-    globalThis.document = { getElementById: (id) => id === 'search-results' ? list : element(), createElement: element };
+    const box = element();
+    globalThis.document = { getElementById: (id) => ({ 'search-results': list, 'search-box': box })[id] || element(), createElement: element, addEventListener() {} };
     const { default: SearchManager } = await import(pathToFileURL(path.join(__dirname, '../public/managers/search.js')).href);
     const asked = [];
     const search = new SearchManager((url) => new Promise((answer) => asked.push({ url, answer: (...ids) => answer({ json: async () => ({ results: ids.map((id) => ({ id, name: id, match: 'notepad' })) }) }) })), async () => {}, () => {});
@@ -30,5 +31,12 @@ test('only the answer to the last search is shown, and each search asks the serv
     search.closeModal();
     asked[3].answer('late');
     await late;
+    assert.deepStrictEqual(shown(), []);
+
+    search.addEventListeners();
+    const typedOver = search.search('soup');
+    box.on.input({ target: { value: '' } });    // more was typed, and its own search has not started yet
+    asked[4].answer('soup');
+    await typedOver;
     assert.deepStrictEqual(shown(), []);
 });
