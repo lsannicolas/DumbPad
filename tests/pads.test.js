@@ -258,3 +258,81 @@ test('a note about a rename never joins a file that was put in the folder by han
         assert.strictEqual((await next.ask('GET', NOTE)).data.content, 'Recipes text');
     }
 });
+
+test('a note about a rename that holds something else is said in the log and removed', async (t) => {
+    const { data } = await start(t);
+    for (const note of ['null', '7', '"text"', '[]', '{}', '{"id":"1790000000001","from":"Recipes.txt","name":7}', '{"id":"179']) {
+        fs.writeFileSync(path.join(data, '.renaming.json'), note);
+        const next = await start(t, undefined, {}, data);
+        assert.deepStrictEqual((await next.pads()).map((p) => p.name), ['Default Notepad', 'Recipes', 'Jobs'], note);
+        assert.ok(!fs.existsSync(path.join(next.data, '.renaming.json')), note);
+        assert.match(next.log(), /note about the last rename is damaged/, note);
+    }
+});
+
+test('names that differ only in capitals never share a file, and a pad may change its own', async (t) => {
+    const { ask, pads, data } = await start(t);
+    const text = async (id) => (await ask('GET', `/api/notes/${id}`)).data.content;
+    const made = (await ask('POST', '/api/notepads', { name: 'recipes', content: 'another' })).data;
+    assert.strictEqual(made.name, 'recipes-1');
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000002', { name: 'RECIPES' })).data.name, 'RECIPES-2');
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000001', { name: 'recipes' })).data.name, 'recipes');
+    assert.deepStrictEqual([await text('1790000000001'), await text('1790000000002'), await text(made.id)], ['Recipes text', 'Jobs text', 'another']);
+    // Accents are written in two ways, which some disks do not tell apart either
+    assert.strictEqual((await ask('POST', '/api/notepads', { name: 'Caf\u00e9' })).data.name, 'Caf\u00e9');
+    assert.strictEqual((await ask('POST', '/api/notepads', { name: 'cafe\u0301' })).data.name, 'cafe\u0301-1');
+    assert.strictEqual((await pads()).length, 6, 'no file is taken for a pad of its own');
+    assert.ok(fs.readdirSync(data).includes('recipes.txt'));
+
+    // The same file put back by hand in other capitals: still that pad where the disk sees one file, else a pad beside it
+    fs.renameSync(path.join(data, 'recipes.txt'), path.join(data, 'Recipes.txt'));
+    const oneFile = fs.existsSync(path.join(data, 'recipes.txt'));
+    fs.writeFileSync(path.join(data, 'Recipes-3.txt'), 'by hand');
+    const now = await pads(), names = now.map((p) => p.name.toLowerCase());
+    assert.strictEqual(now.length, oneFile ? 7 : 8);
+    assert.strictEqual(new Set(names).size, names.length, names.join());
+    assert.strictEqual(await text('Recipes-3'), 'by hand');
+    assert.strictEqual(await text(oneFile ? '1790000000001' : 'Recipes'), 'Recipes text');
+});
+
+test('a pad is never left without a name', async (t) => {
+    const { ask, pads } = await start(t);
+    for (const body of [{ name: '' }, { name: ' \n ' }, { name: 7 }, { name: null }, {}, undefined]) {
+        assert.strictEqual((await ask('PUT', '/api/notepads/1790000000001', body)).status, 400, JSON.stringify(body));
+    }
+    assert.deepStrictEqual((await pads()).map((p) => p.name), ['Default Notepad', 'Recipes', 'Jobs']);
+    assert.strictEqual((await ask('PUT', '/api/notepads/1790000000001', { name: ' Dinner ' })).data.name, 'Dinner');
+});
+
+test('the note about a rename goes with the rename, and a delete ends a rename that was cut short', async (t) => {
+    const hook = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'scratch-fail-')), 'fail.js');
+    t.after(() => fs.rmSync(path.dirname(hook), { recursive: true }));
+    // The disk refuses these files, once each, from the first rename on.
+    fs.writeFileSync(hook, `const fs = require('fs').promises, move = fs.rename, no = new Set(process.env.REFUSE.split(',')); let on = false;
+        fs.rename = async (from, to) => {
+            const name = require('path').basename(to);
+            if (name === '.renaming.json') on = true;
+            if (on && no.delete(name)) throw new Error('no room');
+            return move(from, to);
+        };`);
+    for (const [REFUSE, status, noted] of [['', 200, false], ['New name.txt', 500, false], ['notepads.json', 500, false], ['notepads.json,Recipes.txt', 500, true]]) {
+        const { ask, pads, data } = await start(t, undefined, { NODE_OPTIONS: `--require ${hook}`, REFUSE });
+        assert.strictEqual((await ask('PUT', '/api/notepads/1790000000001', { name: 'New name' })).status, status, REFUSE);
+        if (!noted) assert.ok(!fs.existsSync(path.join(data, '.renaming.json')), REFUSE);
+        assert.strictEqual((await ask('DELETE', '/api/notepads/1790000000001')).status, 200, REFUSE);
+        assert.deepStrictEqual((await pads()).map((p) => p.name), ['Default Notepad', 'Jobs'], REFUSE);
+        assert.deepStrictEqual(fs.readdirSync(data).filter((f) => /Recipes|New name|renaming/.test(f)), [], REFUSE);
+    }
+});
+
+test('only /api speaks to other websites: the files the page keeps are the same for everyone', async (t) => {
+    const mine = 'https://scratch.example', second = 'https://scratch.second';
+    const { ask } = await start(t, undefined, { ALLOWED_ORIGINS: second, BASE_URL: mine, NODE_ENV: 'production' });
+    for (const url of ['/', '/app.js', '/Assets/kit.css', '/js/marked/marked.esm.js', '/asset-manifest.json', '/service-worker.js']) {
+        const { status, headers } = await ask('GET', url, undefined, { Origin: second });
+        assert.strictEqual(status, 200, url);
+        assert.doesNotMatch(headers.get('vary') || '', /origin/i, url);
+        assert.strictEqual(headers.get('access-control-allow-origin'), null, url);
+    }
+    assert.strictEqual((await ask('GET', '/api/config', undefined, { Origin: second })).headers.get('access-control-allow-origin'), second);
+});
