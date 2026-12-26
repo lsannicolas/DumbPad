@@ -1,5 +1,5 @@
-/* Home UI base. The source is lsannicolas/ui-kit's base.css; every app serves a byte-for-byte copy of a tagged release (in
-   home-microservices ui/sync.sh writes them and tests/test_ui_base.py fails when one drifts). The rules it carries out are in DESIGN.md.
+/* Home UI base. The source is lsannicolas/ui-kit's base.css; every app serves a copy of a tagged release, written by
+   ui-kit's sync.sh with that app's own identity in it and no other's, and pinned by the app's kit.lock. The rules it carries out are in DESIGN.md.
    An app names its colours on <html> and never sets them itself: data-app picks its identity (Identities, below) and, if it has its own
    light and dark switch, data-ui-scheme says which is on (Light, below). It loads this file first, then its own stylesheet, which may
    set --disp. Everything below follows from those. */
@@ -97,54 +97,30 @@
 }
 :root:where([data-ui-dark], [data-ui-scheme="dark"]) { color-scheme: dark; }
 
-/* Identities (DESIGN.md, Light; owner, 2026-12-13: one colour identity per app, its colours here and nowhere else). An app names itself
+/* Identities (DESIGN.md, Light; owner, 2026-12-13: one colour identity per app, its colours here and nowhere else). Here they are together;
+   sync.sh leaves out of an app's copy every rule but its own, so each stays in one piece, from its ":root:where(" line to a "}" alone. An app names itself
    on <html>, as in <html data-app="ops">, and takes its accent, partner and glow caps, dark and light, from its rule below; with no
    data-app it keeps the house coral. A rule holds what differs from the house, both schemes side by side, and the scheme blocks above read
    it. An app that is dark only has no light values. Every accent holds 4.5:1 as words in the lens, on glass with the glow at its
    brightest under it too, and every pair of caps keeps secondary text at 7:1 where both lights add up (DESIGN.md, Light); the self-test
    proves both for each rule. */
-:root:where([data-app="slate"]) {       /* Slate: violet, gold glow (owner, 2026-12-13: "The gold is fine"). The approved dark #a18bf3 failed the
-                                           lens and is lightened to pass it (DESIGN.md, Light). */
-  --app-dark-accent: #c5baff; --app-dark-accent-2: #d2a249; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-  --app-light-accent: #5528a9; --app-light-accent-2: #946900; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
-}
-:root:where([data-app="catalog"]) {     /* Catalog: sky blue, mint glow */
-  --app-dark-accent: #80cbff; --app-dark-accent-2: #42c3a6; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-  --app-light-accent: #00589a; --app-light-accent-2: #09856e; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
-}
-:root:where([data-app="ops"]) {         /* Home ops: cyan, amber glow */
-  --app-dark-accent: #59d6dd; --app-dark-accent-2: #d79f4c; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-  --app-light-accent: #005f67; --app-light-accent-2: #986600; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
-}
-:root:where([data-app="fleet-map"]) {   /* the fleet map: magenta, teal glow; dark only */
-  --app-dark-accent: #ffa9da; --app-dark-accent-2: #2ac3bb; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-}
 :root:where([data-app="scratch"]) {     /* Scratch: highlighter lime, amber glow */
   --app-dark-accent: #e5e254; --app-dark-accent-2: #db9d4f; --app-dark-aura-cap: 11%; --app-dark-aura-cap-b: 7%;
   --app-light-accent: #565a00; --app-light-accent-2: #9d6304; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
 }
-:root:where([data-app="stash"]) {       /* Stash: emerald, sky glow (the feed is dark only and puts data-ui-dark on <html>) */
-  --app-dark-accent: #61da92; --app-dark-accent-2: #5cb4ef; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-  --app-light-accent: #006336; --app-light-accent-2: #1479b0; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
-}
-:root:where([data-app="digest"]) {      /* Digest: amber, rose glow, and its own ground; dark only. Its lighter amber keeps the glow low. */
-  --app-dark-bg: oklch(13.2% 0.022 258); --app-dark-fg: oklch(93.5% 0.012 85); --app-dark-panel: oklch(16.4% 0.022 258); --app-dark-border: oklch(27% 0.02 258);
-  --app-dark-accent: oklch(82% 0.095 68); --app-dark-accent-ink: oklch(20% 0.03 62); --app-dark-accent-2: oklch(70% 0.13 18); --app-dark-aura-cap: 10%; --app-dark-aura-cap-b: 7%;
-}
-:root:where([data-app="folio"]) {       /* Folio (books & comics requests): persimmon-copper, verdigris-sage glow */
-  --app-dark-accent: #ffb195; --app-dark-accent-2: #5ec2a6; --app-dark-aura-cap: 12%; --app-dark-aura-cap-b: 8%;
-  --app-light-accent: #943110; --app-light-accent-2: #1b7862; --app-light-aura-cap: 9%; --app-light-aura-cap-b: 6%;
-}
 @media (pointer: coarse) { :root { --ctl: 44px; --ctl-band: 5px; } }
 
-/* The ground glow: one fixed single bottom horizon, gently breathing. Put <div class="ui-aura" aria-hidden="true"></div>
+/* The ground glow: one fixed single bottom horizon that breathes as the page scrolls, once in and once out from its top to its foot, and
+   rests while nothing moves. It ran on a 24 s clock before, and every frame of that made each glass bar and sheet over it blur its ground
+   again, on an idle screen too. A page that does not scroll itself, a hidden page, Reduce Motion and a browser without scroll timelines
+   have the glow at rest, at its full strength. Put <div class="ui-aura" aria-hidden="true"></div>
    first in <body>, give <html> the ground colour and leave <body> without a background, or the body covers it.
    A single centered horizon stays calm and balanced from phones to ultrawide instead of splitting wide screens into dual corner blobs. */
 .ui-aura { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .ui-aura::before, .ui-aura::after { content: ""; position: absolute; inset: 0; }
 .ui-aura::before {
   background: radial-gradient(120% 46% at 50% 108%, color-mix(in srgb, var(--accent) var(--aura-cap), transparent), transparent 64%);
-  animation: ui-horizon 24s ease-in-out infinite alternate;
+  animation: ui-horizon linear 2 alternate both; animation-timeline: scroll(root); /* the timeline after the shorthand, which resets it */
 }
 .ui-aura::after {
   background: radial-gradient(130% 72% at 50% 114%, color-mix(in srgb, var(--accent-2) var(--aura-cap-b), transparent), transparent 76%);
@@ -246,8 +222,11 @@
                 "up"    "min" was tapped: the tabs stand upward from that corner in their own order, the current one in the lens.
      data-hold  while a finger rests on the bar (about a quarter second in): the bar grows a little and each tab shows its name under its
                 icon, as iOS does; it goes when the finger lifts.
-   A pick, or a tap elsewhere, returns "up" to "min"; scrolling up clears it. Nothing jumps between states: a tab's size is drawn out over
-   --t-enter, and a closed tab is zero-sized and out of the tab order, never display: none. Where the Duo gives the system a column on the
+   A pick, or a tap elsewhere, returns "up" to "min"; scrolling up clears it. Nothing jumps between states, and shrinking lays nothing out:
+   the tabs keep their places in the bar's box, the glass (::before) is clipped to the corner over --t-enter, every tab slides into that
+   corner with it, and all but the current one fade and leave the tab order, never display: none. So the shrunk bar's own box is still as
+   wide as its tabs, but only what is drawn takes a touch: a script that needs the shrunk bar's place measures the current tab. The slide is
+   by a tab's place from the end (--from-end), counted for up to eight tabs that are not hidden. Where the Duo gives the system a column on the
    right the bar stands upright inside that column, on the centre line of the clock and the status icons above it, never beside the column,
    and takes the same states. From 1100 px these rules stop and the app draws its own rail.
    --tabbar-foot, --tabbar-h and --tabbar-w let an app stand something on the bar's line or beside it. The 10 px names are the one text under 12 px. */
@@ -255,17 +234,34 @@
   --tabbar-keep-l: 12px; --tabbar-keep-r: calc(var(--tabbar-side) + var(--tabbar-w) + 8px); }
 @media (max-width: 1099px) {
   .ui-tabbar { position: fixed; z-index: var(--z-bar); left: auto; right: var(--tabbar-side); bottom: var(--tabbar-foot); display: flex; flex-direction: row; gap: 0;
-    margin: 0; padding: 4px; border: 0; border-radius: var(--round); overflow: visible; background: var(--tb-glass); color: var(--tb-fg);
+    --tab-h: 46px; margin: 0; padding: 4px; border: 0; border-radius: var(--round); overflow: visible; background: none; color: var(--tb-fg);
+    box-shadow: var(--tb-shadow); transform-origin: 100% 100%; transition: scale var(--t-enter) var(--ease-glide), box-shadow var(--dur-1) var(--ease-out) var(--dur-1); }
+  /* the glass. The clip stands 1 px outside the capsule, so the capsule's own edge is what is drawn. It is the one thing here the main
+     thread draws in each frame; the rest moves by translate and opacity. A shadow and a rim do not follow the clip, so the ones of the shape
+     it leaves (the whole bar's, or the current tab's when shrunk) go at once and the other's fade in once the glass is nearly there. */
+  .ui-tabbar::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--tb-glass);
     -webkit-backdrop-filter: blur(12px) saturate(1.8); backdrop-filter: blur(12px) saturate(1.8);
-    box-shadow: var(--tb-shadow); transform-origin: 100% 100%; transition: scale var(--t-enter) var(--ease-glide); }
-  /* the rim: a hairline of light, brightest at the top left and again at the far edge */
-  .ui-tabbar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    clip-path: inset(-1px round var(--round)); transition: clip-path var(--t-enter) var(--ease-out); }
+  /* the rim: a hairline of light, brightest at the top left and again at the far edge. The current tab carries the shrunk bar's. */
+  .ui-tabbar::after, .ui-tab:is([aria-selected="true"], [aria-current="page"])::after { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
     background: linear-gradient(150deg, var(--tb-rim-top), var(--tb-rim) 32%, var(--tb-rim) 68%, color-mix(in srgb, var(--tb-rim-top) 70%, transparent));
     -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0); -webkit-mask-composite: xor; mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0); }
-  .ui-tab { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; width: 58px; height: 46px; min-width: 0; min-height: 0;
+  .ui-tabbar::after { transition: opacity var(--dur-1) var(--ease-out) var(--dur-1); }
+  .ui-tab { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; width: 58px; height: var(--tab-h); min-width: 0; min-height: 0;
     margin: 0; padding: 0; border: 0; border-radius: var(--round); background: none; box-shadow: none; color: inherit; cursor: pointer;
     font: 500 var(--fs-tab)/1 -apple-system, system-ui, sans-serif; letter-spacing: 0; text-transform: none; white-space: nowrap; -webkit-touch-callout: none; user-select: none;
-    transition: width var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), background var(--t-enter) var(--ease-out), visibility 0s; }
+    transition: translate var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), background var(--t-enter) var(--ease-out), visibility 0s; }
+  .ui-tab[hidden] { display: none; }   /* a place this page does not have: the rule above would show it */
+  .ui-tab:nth-last-child(2 of .ui-tab:not([hidden])) { --from-end: 1; }
+  .ui-tab:nth-last-child(3 of .ui-tab:not([hidden])) { --from-end: 2; }
+  .ui-tab:nth-last-child(4 of .ui-tab:not([hidden])) { --from-end: 3; }
+  .ui-tab:nth-last-child(5 of .ui-tab:not([hidden])) { --from-end: 4; }
+  .ui-tab:nth-last-child(6 of .ui-tab:not([hidden])) { --from-end: 5; }
+  .ui-tab:nth-last-child(7 of .ui-tab:not([hidden])) { --from-end: 6; }
+  .ui-tab:nth-last-child(8 of .ui-tab:not([hidden])) { --from-end: 7; }
+  /* the shrunk bar's shadow and rim, round the current tab */
+  .ui-tab:is([aria-selected="true"], [aria-current="page"])::before { content: ""; position: absolute; border-radius: inherit; box-shadow: var(--tb-shadow); pointer-events: none; }
+  .ui-tab:is([aria-selected="true"], [aria-current="page"])::before, .ui-tab:is([aria-selected="true"], [aria-current="page"])::after { inset: -4px; opacity: 0; }
   .ui-tab svg { display: block; flex: none; width: 24px; height: 24px; }
   .ui-tab:is([aria-selected="true"], [aria-current="page"]) { background: var(--tb-lens); color: var(--accent); }
   .ui-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -275,16 +271,31 @@
   .ui-tab-n:empty { display: none; }
   /* never on the shrunk bar: a hold must not prop a closed tab open or name the one tab that is left */
   .ui-tabbar[data-hold]:not([data-bar="min"]) { scale: 1.06; }
-  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 58px; }
+  .ui-tabbar[data-hold]:not([data-bar="min"]) { --tab-h: 58px; }
   .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab-l { height: 10px; margin-top: 3px; opacity: 1; }
-  /* Only a closing tab is clipped: clipping every tab cut the corner off its count (owner's screenshot, 2026-11-19). */
-  .ui-tabbar[data-bar="min"] .ui-tab:not([aria-selected="true"], [aria-current="page"]) { width: 0; height: 0; overflow: hidden; opacity: 0; visibility: hidden; pointer-events: none;
-    transition: width var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), visibility 0s var(--t-enter); }
-  .ui-tabbar[data-bar="min"] .ui-tab { background: none; }
-  .ui-tabbar[data-bar="up"] { flex-direction: column; }
-  .ui-tabbar[data-bar="up"] .ui-tab { height: 50px; }
-  .ui-tabbar[data-bar="up"][data-hold] .ui-tab { height: 62px; }
+  /* An opened column folds down before the row comes back: it stays a column for --t-enter, and --fold tells the tabs so. Its steps are 2
+     (still a column: they slide down), 1 (a row again: their place moves sideways with no slide, so nothing is seen) and 0 (a row that shrinks). */
+  .ui-tabbar[data-bar="min"] { box-shadow: none; pointer-events: none; --fold: 0;
+    transition: scale var(--t-enter) var(--ease-glide), flex-direction var(--t-enter) step-end allow-discrete, --fold calc(2 * var(--t-enter)) steps(2, end); }
+  .ui-tabbar[data-bar="min"]::before { border-radius: 0;   /* its edge is the clip's now, so it is not rounded twice */
+    clip-path: inset(calc(100% - var(--tab-h) - 8px) 0 0 calc(100% - 66px) round var(--round)); }
+  .ui-tabbar[data-bar="min"]::after { opacity: 0; transition: none; }
+  .ui-tabbar[data-bar="min"] .ui-tab { --column: max(0, var(--fold) - 1); --slide: calc(var(--t-enter) * max(1 - var(--fold), var(--fold) - 1));
+    background: none; translate: calc(var(--from-end, 0) * 58px * (1 - var(--column))) calc(var(--from-end, 0) * var(--tab-h) * var(--column)); pointer-events: auto;
+    transition: translate var(--slide) var(--ease-out), height var(--t-enter) var(--ease-out), background var(--t-enter) var(--ease-out); }
+  .ui-tabbar[data-bar="min"] .ui-tab::before, .ui-tabbar[data-bar="min"] .ui-tab::after { opacity: 1; transition: opacity var(--dur-1) var(--ease-out) var(--dur-1); }
+  .ui-tabbar[data-bar="min"] .ui-tab::before { pointer-events: auto; }   /* the whole capsule is the tab's target */
+  .ui-tabbar[data-bar="min"] .ui-tab:not([aria-selected="true"], [aria-current="page"]) { opacity: 0; visibility: hidden; pointer-events: none;
+    transition: translate var(--slide) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), visibility 0s var(--t-exit); }
+  /* the row turns into a column at once, so the tabs climb to their places from the corner by an animation of their own */
+  .ui-tabbar[data-bar="up"] { --tab-h: 50px; --fold: 2; flex-direction: column; }
+  .ui-tabbar[data-bar="up"] .ui-tab { animation: ui-tab-up var(--t-enter) var(--ease-out); transition: height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), background var(--t-enter) var(--ease-out); }
+  .ui-tabbar[data-bar="up"][data-hold] { --tab-h: 62px; }
 }
+/* Both typed: --fold so that it steps, --slide because Chromium drops the tabs' transitions when a plain property gives their time. */
+@property --fold { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --slide { syntax: "<time>"; inherits: false; initial-value: 0s; }
+@keyframes ui-tab-up { from { translate: 0 calc(var(--from-end, 0) * 46px); } }   /* 46 px: the shrunk row's tabs, which grow to 50 as they climb */
 /* Where the bar stands upright (measured on the iPhone Duo with Nexus's Screen check, 2026-11-20; the table is in DESIGN.md, Screens):
    the folded screen (461 x 678, an 84 px system column on the right), and any short screen on its side. Turned on its side the folded
    screen is 678 x 461 and its column is on the right one way round and on the LEFT the other, so the side is read from the insets, not
@@ -302,17 +313,18 @@
   }
   /* in the right column, or at the right edge; in the left column when that is where the system's is */
   .ui-tabbar { right: min(calc(100vw - 66px - (var(--col-l) - 66px) / 2), max(var(--tabbar-side), calc((var(--col-l) - 69px) * 9999))); flex-direction: column; transform-origin: 50% 100%; }
-  .ui-tabbar .ui-tab { height: 50px; }   /* one width in every state, so it stays on the column's centre */
-  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 62px; }
-  .ui-tabbar[data-bar="min"] .ui-tab:not([aria-selected="true"], [aria-current="page"]) { height: 0; }
+  .ui-tabbar { --tab-h: 50px; }   /* one width in every state, so it stays on the column's centre */
+  .ui-tabbar[data-hold]:not([data-bar="min"]) { --tab-h: 62px; }
+  .ui-tabbar[data-bar="min"] .ui-tab { translate: 0 calc(var(--from-end, 0) * var(--tab-h)); }
+  .ui-tabbar[data-bar="up"] .ui-tab { animation: none; transition: translate var(--t-enter) var(--ease-out), height var(--t-enter) var(--ease-out), opacity var(--t-exit) var(--ease-out), background var(--t-enter) var(--ease-out); }   /* already a column: they slide back as they came */
 }
 /* The folded screen on its side with the column on the right: the Dynamic Island lies across the column's foot (from about 130 px above
    the bottom edge when it is tall) and the clock is at its top (to about 95 px), so the bar stands between them, lifted clear of the
    island, with shorter tabs so five fit. With the column on the left the island is at the top and the bar keeps the foot. */
 @media (orientation: landscape) and (max-height: 500px) {
   .ui-tabbar { bottom: max(var(--tabbar-foot), min(calc(env(safe-area-inset-bottom, 0px) + 110px), calc((var(--col-r) - 69px) * 9999))); }
-  .ui-tabbar .ui-tab { height: 42px; }
-  .ui-tabbar[data-hold]:not([data-bar="min"]) .ui-tab { height: 50px; }
+  .ui-tabbar, .ui-tabbar[data-bar="up"] { --tab-h: 42px; }   /* opened too, or five tabs reach the clock */
+  .ui-tabbar[data-hold]:not([data-bar="min"]) { --tab-h: 50px; }
 }
 
 /* The side drawer (DESIGN.md, Screens: more than five places; owner, 2026-12-13, Odysseus's pattern in the house look). One <nav> holds an
@@ -467,7 +479,7 @@
    Reduce Motion stops the glow and takes the spring out of presses. */
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass-a: 100%; --glass-dense-a: 100%; --glass-filter: none; --glass-sheen: linear-gradient(transparent, transparent); }
-  .ui-tabbar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ui-tabbar::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass-a: 100%; --glass-dense-a: 100%; --glass-sheen: linear-gradient(transparent, transparent); }
@@ -476,6 +488,10 @@
   /* Every move becomes a short fade: nothing grows, slides or glides. */
   :root { --ease-press: var(--ease-out); --ease-glide: var(--ease-out); --t-enter: 120ms; --t-exit: 120ms; --t-glide: .01ms; --t-push: 120ms; }
   .ui-aura::before, .ui-aura::after { animation: none; }
+  /* The bar changes shape at once, and what is there then fades in. */
+  .ui-tabbar, .ui-tabbar::before, .ui-tab-l { scale: none !important; transition: none !important; }
+  .ui-tab { transition: opacity var(--t-enter) var(--ease-out) !important; }
+  .ui-tabbar[data-bar]::before, .ui-tabbar[data-bar] .ui-tab { animation: ui-fade var(--t-enter) var(--ease-out); }
   ::view-transition-new(ui-view) { animation-name: ui-fade; }
   .ui-pop, .ui-rise, .ui-drawer-sheet { scale: none !important; translate: none !important; }
   .ui-pop-in, .ui-rise-in, .ui-through-in { animation-name: ui-fade; }
