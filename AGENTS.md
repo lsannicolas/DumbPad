@@ -30,4 +30,6 @@ site has two addresses, so the second one must be in `ALLOWED_ORIGINS`.
 - A window goes through `showModal` and `hideModal` in `public/app.js`, which keep Tab inside, give the focus back and
   leave the messages audible.
 - `public/service-worker.js` lists every file outside `public/` that the page loads, or it is missing offline.
-- `public/Assets/base.css` is a vendored copy from `lsannicolas/ui-kit`: change it there. Scratch's own look is `kit.css`.
+- `public/Assets/base.css` is a copy from `lsannicolas/ui-kit` with Scratch's colours alone: change it there, tag it, then run
+  that repository's `sync.sh <this checkout> <tag>`. `kit.lock` holds the tag and the checksum, and the pull request check
+  compares them. Scratch's own look is `kit.css`.
