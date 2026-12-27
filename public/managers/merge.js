@@ -54,6 +54,10 @@ function weave(level, base, mine, theirs) {
     if (same(mine, theirs) || same(mine, base)) return theirs;
     if (same(theirs, base)) return mine;
     const sides = [[mine, changes(base, mine, level.key)], [theirs, changes(base, theirs, level.key)]], out = [];
+    if (level === words) {
+        carrySpaces(base, ...sides);
+        carrySpaces(base, sides[1], sides[0]);
+    }
     let at = 0;
     const moved = [0, 0];   // how far each side's tokens have shifted against the base
     const unchanged = (to) => {   // no word changed here, but the spaces before one may have
@@ -100,7 +104,15 @@ function clash(level, base, mine, theirs, myChanges, theirChanges) {
     if (start || end) {
         const inner = (tokens, from, to) => tokens.slice(from, tokens.length - to);
         const joined = weave(level, inner(base, baseStart, baseEnd), inner(mine, start, end), inner(theirs, start, end));
-        return joined && [...theirs.slice(0, start), ...joined, ...theirs.slice(theirs.length - end)];
+        // Shared words can still differ in their indentation.
+        const shared = (i) => {
+            const m = mine.at(i), t = theirs.at(i), was = base.at(i);
+            if (m === t) return m;
+            if (was === undefined) return m.length >= t.length ? m : t;
+            return spaces(m) === spaces(was) ? t : m;
+        };
+        return joined && [...Array.from({ length: start }, (_, i) => shared(i)), ...joined,
+            ...Array.from({ length: end }, (_, i) => shared(i - end))];
     }
     return level.settle(base, mine, theirs, myChanges, theirChanges);
 }
@@ -130,24 +142,39 @@ function allLines(mine, theirs) {
 }
 
 // A token is a word, or a line end, with the spaces before it.
+const spaces = (token) => token.match(/^[^\S\n]*/)[0];
 const words = {
     key: (token) => token.replace(/^[^\S\n]+/, ''),
     settle(base, mine, theirs, myChanges, theirChanges) {
         const joined = sideBySide(words.key, myChanges, theirChanges), added = [myChanges, theirChanges].map((list) => list.flatMap((c) => c.text));
         // Two pieces typed in one spot can stand in one line, but not when one of them goes on to other lines.
-        if (joined && !(added.every((a) => a.length) && added.flat().some((t) => words.key(t) === '\n'))) return joined;
+        if (joined && !(added.every((a) => !blank(a)) && added.flat().some((t) => words.key(t) === '\n'))) return joined;
         if (added.every((a) => !a.length)) return [];
         // Taken out on one side, changed on the other: the change stays.
         return !mine.length ? theirs : !theirs.length ? mine : null;
     },
 };
+
+// A replacement can change the word on one side and just its indentation on the other.
+// Match by position in the base, allowing for earlier insertions and deletions on either side.
+function carrySpaces(base, [tokens, edits], [other, theirs]) {
+    let shift = 0, offset = 0, next = 0;
+    for (const { from, to, text } of edits) {
+        for (let i = from; i < to && i - from < text.length; i++) {
+            while (next < theirs.length && theirs[next].to <= i) {
+                const c = theirs[next++];
+                offset += c.text.length - (c.to - c.from);
+            }
+            if (theirs[next]?.from <= i) continue; // both rewrote this word
+            const token = text[i - from], gap = spaces(other[i + offset]);
+            if (spaces(token) === spaces(base[i])) tokens[i + shift] = text[i - from] = gap + words.key(token);
+        }
+        shift += text.length - (to - from);
+    }
+}
+
 function mergeWords(base, mine, theirs) {
-    // The word diff ignores spacing. Keep a copy when it cannot account for one side's entire edit.
-    const compact = (text) => text.trim().replace(/\s+/g, ' ');
-    const compactBase = compact(base);
-    if (mine !== theirs && ((mine !== base && compact(mine) === compactBase) || (theirs !== base && compact(theirs) === compactBase))) return null;
     const [b, m, t] = [base, mine, theirs].map((text) => ({ words: text.match(/[^\S\n]*(?:\n|\S+)/g) || [], tail: text.match(/[^\S\n]*$/)[0] }));
-    if (m.tail !== t.tail && m.tail !== b.tail && t.tail !== b.tail) return null;
     const joined = weave(words, b.words, m.words, t.words);
     if (!joined) return null;
     // Where the two sides meet, words still need a space between them.

@@ -397,6 +397,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function showList(notepadsList) {
         currentNotepads = notepadsList;
+        for (const { id, name } of currentNotepads) padSaver.renamed(id, name);
         currentNotepadName = currentNotepads.find(np => np.id === currentNotepadId)?.name ?? currentNotepadName;
         notepadSelector.replaceChildren(...currentNotepads.map(pad => new Option(pad.name, pad.id)));
         if (currentNotepadId) notepadSelector.value = currentNotepadId;
@@ -404,8 +405,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Open the first pad, and keep trying: without one there is nowhere for words to go.
     function showPadStatus(message) {
+        if (!padStatus) return; // An older copy of the page may still be cached
         padStatus.textContent = message;
         padStatus.hidden = !message;
+    }
+
+    function offlineControls(offline) {
+        for (const button of [newNotepadBtn, renameNotepadBtn, deleteNotepadBtn, copyLinkBtn]) {
+            button.disabled = offline;
+            if (offline) button.setAttribute('aria-describedby', 'pad-status');
+            else button.removeAttribute('aria-describedby');
+        }
     }
 
     let startTimer, wantedNotepadId, startFailed = false;
@@ -426,20 +436,27 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await selectNotepad(pad.id, { quiet: startFailed, updateUrl });
             }
         }
-        if (currentNotepadId) return;
+        if (currentNotepadId) return padSaver.retry();
         startTimer = setTimeout(startPads, 5000);
         if (turn !== selectTurn) return; // Another pad was picked meanwhile, and is on its way
+        notepadSelector.selectedIndex = -1; // So that any pad can be picked meanwhile
         if (result.status === 0 || !navigator.onLine) {
             const params = new URLSearchParams(location.search);
             const stable = params.get('pad');
             const draft = padSaver.recovered(stable || params.get('id'), Boolean(stable));
-            if (draft) setEditorText(draft.text);
-            showPadStatus(draft ? 'Offline. This draft is on this device. Reconnect to edit and sync.' : 'Offline. Reconnect to open your pads.');
+            offlineControls(true);
+            if (draft) {
+                wantedNotepadId = draft.id; // Keep the visible draft open even if another device changed the history
+                currentNotepadName = draft.name;
+                notepadSelector.replaceChildren(new Option(draft.name, draft.id));
+                notepadSelector.value = draft.id;
+                setEditorText(draft.text);
+            }
+            showPadStatus(draft ? 'Offline. This draft is on this device. Reconnect to edit, sync, or copy a link.' : 'Offline. Reconnect to open your pads.');
         } else {
             showPadStatus('Could not load your pads. Use the cloud button to retry.');
         }
         startFailed = true;
-        notepadSelector.selectedIndex = -1; // So that any pad can be picked meanwhile
         showSaveState();
     });
 
@@ -460,7 +477,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (await askToKeep(name)) {
             await padSaver.keep(id, name, editor.value);
         } else {
-            padSaver.forget(id);
+            padSaver.forget(id, false);
             await openAnotherPad();
         }
     }
@@ -924,7 +941,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         const name = currentNotepads.find(np => np.id === id)?.name || 'that pad';
         const slow = setTimeout(() => { if (turn === selectTurn && !quiet) toaster.show(`Opening "${name}"…`, 'success', false, 1500); }, 600);
-        padSaver.flush(currentNotepadId);
+        if (currentNotepadId) padSaver.flush(currentNotepadId);
         while (padSaver.settled(id)) await padSaver.settled(id); // Its own last words first, or the older text would come back
         const { status, data } = await ask('GET', `/api/notes/${encodeURIComponent(id)}`);
         clearTimeout(slow);
@@ -935,11 +952,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (status === 404) await refreshList();
             return false;
         }
-        padSaver.flush(currentNotepadId); // Typed while the new pad was on its way
+        if (currentNotepadId) padSaver.flush(currentNotepadId); // Typed while the new pad was on its way
 
         currentNotepadId = collaborationManager.currentNotepadId = id;
         currentNotepadName = name;
         startFailed = false;
+        offlineControls(false);
         showPadStatus('');
         editor.value = padSaver.open(id, data);
         editor.readOnly = false;
@@ -1443,7 +1461,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Initialize the app
     const initializeApp = async () => {
         editor.readOnly = true; // Until a pad is open, words typed here would belong to none
-        padSaver.restore();
+        await padSaver.restore();
         setupToolTips();
         addEventListeners();
         appSettings = settingsManager.loadSettings();
@@ -1460,7 +1478,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .catch(err => {
                 console.error('Error loading site configuration:', err);
             });
-        startPads().then(() => padSaver.retry()); // Words an earlier page could not send, for any pad
+        startPads();
         
         applySettings(appSettings);
         await registerServiceWorker();
