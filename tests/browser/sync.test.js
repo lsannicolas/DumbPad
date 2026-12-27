@@ -126,16 +126,27 @@ test('Scratch across connections', { timeout: 50000 }, async (t) => {
         await phone.goto(LINK);
         await shows(phone, 'Recipes text');
         await phone.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+        const buttons = ['new-notepad', 'rename-notepad', 'delete-notepad', 'copy-link']
+            .map((id) => phone.locator(`#${id}`));
+        const opacity = (button) => button.evaluate((el) => Number(getComputedStyle(el).opacity));
+        const online = await Promise.all(buttons.map(opacity));
         await server.stop(); // Context offline emulation does not stop a service worker's own fetches.
         await phone.context().setOffline(true);
         await editor(phone).fill('Recipes text\noffline draft 🥕');
         await phone.reload();
         await shows(phone, 'Recipes text\noffline draft 🥕');
         await phone.getByRole('status').filter({ hasText: 'Offline' }).waitFor();
+        assert.equal(await phone.locator('#notepad-selector option:checked').textContent(), 'Recipes');
+        for (const [i, button] of buttons.entries()) {
+            assert.ok(await button.isDisabled());
+            assert.equal(await button.getAttribute('aria-describedby'), 'pad-status');
+            assert.ok(await opacity(button) < online[i], 'disabled controls must look dimmer');
+        }
         const restarted = await start(t, undefined, { PORT }, server.data);
         await phone.context().setOffline(false);
         await phone.waitForFunction(() => !document.querySelector('#editor').readOnly);
         await saved(phone);
+        for (const button of buttons) assert.ok(await button.isEnabled());
         assert.equal((await restarted.ask('GET', NOTE)).data.content, 'Recipes text\noffline draft 🥕');
     });
 

@@ -50,13 +50,14 @@ header {
   transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), scale var(--dur-press) var(--ease-press);
 }
 .icon-button svg { width: 20px; height: 20px; }
-.icon-button:hover { background: var(--lens-soft); color: var(--fg); }
-.icon-button:active { scale: .95; }
+.icon-button:enabled:hover { background: var(--lens-soft); color: var(--fg); }
+.icon-button:enabled:active { scale: .95; }
+.icon-button:disabled { background: none; opacity: .5; cursor: default; }
 .icon-button:focus-visible, #notepad-selector:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #preview-markdown.active { background: var(--lens); color: var(--fg); }  /* chosen words in the text colour (the kit's rule: accent fails on the lens) */
 #preview-markdown.active svg, #search-open.active svg { stroke: currentColor; }
 #delete-notepad { color: var(--muted); }
-#delete-notepad:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+#delete-notepad:enabled:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 #theme-toggle:hover { background: var(--lens-soft); }
 
 #notepad-selector {
