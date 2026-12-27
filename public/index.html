@@ -87,7 +87,7 @@
                     </button>
                     <select id="notepad-selector" aria-label="Notepad" data-tooltip="{shortcut}" data-shortcuts='{"win": "ctrl+alt+up/down", "mac": "ctrl+cmd+up/down"}'>
                     </select>
-                    <button id="save-status" class="icon-button save-status" data-state="saved" aria-label="Saved" data-tooltip="Saved">
+                    <button id="save-status" class="icon-button save-status" data-state="loading" aria-label="Loading pads…" data-tooltip="Loading pads…">
                         <svg class="ss-saved" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M11 18.004h-4.343c-2.572 -.004 -4.657 -2.011 -4.657 -4.487c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.388 0 2.585 .82 3.138 2.007" /><path d="M15 19l2 2l4 -4" />
                         </svg>
@@ -139,9 +139,10 @@
             </div>
         </header>
         <main>
+            <p id="pad-status" role="status" hidden></p>
             <div id="editor-preview-wrapper" class="editor-preview-wrapper">
                 <div id="editor-container" class="editor-container">
-                    <textarea id="editor" placeholder="Start typing your notes here..." spellcheck="true" autofocus aria-describedby="editor-keys"></textarea>
+                    <textarea id="editor" placeholder="Start typing your notes here..." spellcheck="true" autofocus readonly aria-describedby="editor-keys"></textarea>
                     <span id="editor-keys" hidden>Tab indents. To leave the text, press Escape, then Tab.</span>
                 </div>
                 <div id="resize-handle" class="resize-handle" style="display: none;">
@@ -211,9 +212,9 @@
                         Enable Remote Connection Messages:
                         <input type="checkbox" id="settings-remote-connection-messages" />
                     </label>
-                    <label class="settings-label">
-                        Default preview mode:
-                        <div style="margin-top: 0.5rem; display: flex; gap: 1rem;">
+                    <div class="settings-label">
+                        <span id="settings-preview-label">Default preview mode</span>
+                        <div role="radiogroup" aria-labelledby="settings-preview-label" style="margin-top: 0.5rem; display: flex; gap: 1rem;">
                             <label style="display: flex; align-items: center; gap: 0.5rem;">
                                 <input type="radio" name="default-preview-mode" id="settings-default-preview-editor" value="off" />
                                 Editor
@@ -227,7 +228,7 @@
                                 Full
                             </label>
                         </div>
-                    </label>
+                    </div>
                     <label class="settings-label">
                         Disable auto-expand markdown in print:
                         <input type="checkbox" id="settings-disable-print-expand" />

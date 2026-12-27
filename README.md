@@ -403,7 +403,7 @@ Access settings via the gear icon (⚙️) in the header or use keyboard shortcu
 
 - **Unique Names**: Notepad names are automatically made unique by the server. If you try to create or rename a notepad with an existing name, the server will append a suffix (e.g., "Note-1", "Note-2")
 - **Name Validation**: The server handles all name validation and uniqueness checks. The frontend will display a notification if your requested name was modified
-- **Auto-save**: Changes are automatically saved every 300ms after you stop typing, with periodic saves every 2 seconds
+- **Auto-save**: Scratch keeps a draft in the browser as you type and sends it after a 300 ms pause. The cloud shows Saved after the server confirms.
 - **Persistence**: All settings are stored in your browser's local storage and persist across sessions
 
 ## Technical Details
@@ -449,7 +449,7 @@ The `data` directory contains:
 
 ### Basic Operations
 
-- **Start typing**: Notes auto-save as you type (every 300ms after stopping, with periodic saves every 2 seconds)
+- **Start typing**: Scratch saves automatically. If you reload a previously opened pad while offline, you can read its unsent draft and resume editing when you reconnect.
 - **Theme toggle**: Switch between light/dark mode with the toggle button
 - **Force save**: `Ctrl+S` (or `Cmd+S` on Mac)
 - **Search**: `Ctrl+K` (or `Cmd+K`) to open fuzzy search across all notepads
@@ -530,7 +530,7 @@ console.log("Hello, world!");
 
 - **Direct notepad linking**: `?id=notepadname` - Opens a specific notepad by name (case-insensitive)
 - **Browser navigation**: Use back/forward buttons to navigate between notepads
-- **Shareable URLs**: Copy links to share specific notepads with others
+- **Shareable URLs**: Copy Link uses the pad ID (`?pad=…`), so the link keeps working after a rename
 
 ## Technical Details
 

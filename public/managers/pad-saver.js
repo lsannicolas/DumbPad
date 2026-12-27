@@ -40,9 +40,10 @@ export class PadSaver {
     any() { return this.drafts.size > 0; }
     keeping(id) { return Boolean(this.drafts.get(id)?.keep); }
     failing() { return [...this.drafts.values()].filter((d) => d.failed); }
-    recovered(wanted) {
+    recovered(wanted, byId) {
         if (!wanted && this.drafts.size === 1) return this.drafts.values().next().value;
-        return [...this.drafts.values()].find((d) => d.id === wanted || d.name === wanted);
+        if (byId) return this.drafts.get(wanted);
+        return [...this.drafts.values()].find((d) => d.name === wanted) || this.drafts.get(wanted);
     }
     state(id) {
         const d = this.drafts.get(id);

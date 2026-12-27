@@ -26,7 +26,7 @@ body { background: none; color: var(--fg); font: 400 var(--fs-body)/1.5 var(--sa
   max-width: 1180px; padding: var(--sp-4); --container-pad: var(--sp-4); gap: var(--sp-3); min-height: 0;
 }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-main { flex: 1; min-height: 0; display: flex; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* The bar: one clear-glass capsule set in from the edge, title at the left, the note's tools in the middle,
    the app's own buttons at the right. Clear glass, because it holds only controls and names. */
@@ -74,7 +74,7 @@ header {
 }
 
 /* The page: solid, never glass (content layer). Corners step 26 → 18 inside. */
-.editor-preview-wrapper { flex: 1; min-width: 0; height: 100%; gap: var(--sp-2); }
+.editor-preview-wrapper { flex: 1; min-width: 0; min-height: 0; height: 100%; gap: var(--sp-2); }
 .editor-container, .preview-container {
   height: 100%; border-radius: var(--r-xl); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-2);
 }
@@ -83,6 +83,12 @@ header {
 #editor, #preview-pane { padding: var(--sp-6) var(--sp-7); color: var(--fg); background: none; }
 #editor { font: 400 15px/1.7 var(--mono); caret-color: var(--accent); }
 #editor::placeholder { color: var(--faint); }
+#pad-status {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
 #preview-pane { font: 400 var(--fs-lead)/1.65 var(--sans); }
 #preview-pane :is(h1, h2, h3) { font-family: var(--disp); }
 
@@ -154,10 +160,11 @@ header {
   background: var(--lens-soft); box-shadow: var(--glass-rim);
 }
 .settings-label > div > label:has(input[type="radio"]) {
-  position: relative; min-height: 30px; padding: 0 var(--sp-4); border-radius: var(--round); color: var(--muted);
+  position: relative; min-height: var(--ctl); padding: 0 var(--sp-4); border-radius: var(--round); color: var(--muted);
   font: 550 var(--fs-meta)/1 var(--disp); cursor: pointer; justify-content: center;
 }
 .settings-label > div > label:has(input:checked) { background: var(--lens); color: var(--fg); }
+.settings-label > div > label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 #settings-modal input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 
 /* Toasts: a dense-glass capsule rising from the foot. */
@@ -240,7 +247,7 @@ header {
 /* Save state: one small cloud beside the note picker instead of a toast on every pause in typing. */
 .save-status svg { display: none; }
 .save-status[data-state="saved"] .ss-saved,
-.save-status:is([data-state="pending"], [data-state="saving"]) .ss-busy,
+.save-status:is([data-state="loading"], [data-state="pending"], [data-state="saving"]) .ss-busy,
 .save-status[data-state="error"] .ss-error { display: block; }
 .save-status[data-state="saved"], .save-status[data-state="pending"] { color: var(--faint); }
 .save-status[data-state="saving"] { color: var(--muted); }
