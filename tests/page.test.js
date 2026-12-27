@@ -23,9 +23,9 @@ function element() {
 }
 
 let pages = 0;
-async function open(hold = null) {
+async function open(hold = null, { drafts = [], url = '', old = false } = {}) {
     const pads = [{ id: 'default', name: 'Default', text: 'first' }, { id: 'b', name: 'Recipes', text: 'cake' }], fails = new Set(), els = {};
-    const page = { pads, fails, hold, el: (id) => (els[id] ??= element()), said: () => page.el('toast-container').kids.map((k) => k.textContent) };
+    const page = { pads, fails, hold, offline: drafts.length > 0, el: (id) => (els[id] ??= element()), said: () => page.el('toast-container').kids.map((k) => k.textContent) };
     const reply = (status, data) => ({ ok: status < 300, status, json: async () => data });
     const fetch = async (url, { method = 'GET', body } = {}) => {
         const [, , kind, id] = url.split(/[/?]/), pad = pads.find((p) => p.id === id), sent = body && JSON.parse(body);
@@ -33,6 +33,7 @@ async function open(hold = null) {
         if (kind === 'config') return reply(500, { error: 'not in this test' });
         if (method === 'GET' && id) await page.hold;
         await wait(5);
+        if (page.offline) return reply(0, null);
         if (fails.has(`${method} ${kind}`)) return reply(500, { error: 'Something went wrong' });
         if (kind === 'notes' && method === 'GET') return reply(200, { content: pad.text, version: pad.text });
         if (kind === 'notes') { pad.text = sent.content; return reply(200, { success: true, version: pad.text }); }
@@ -46,19 +47,25 @@ async function open(hold = null) {
     const select = page.el('notepad-selector');
     Object.defineProperty(select, 'selectedIndex', { get: () => select.options.findIndex((o) => o.value === select.value), set: (i) => { select.value = select.options[i]?.value ?? ''; } });
     let start;
-    const store = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
+    page.store = new Map(drafts.map((d) => [`dumbpad_unsaved:old:${d.id}`, JSON.stringify(d)]));
+    const store = {
+        getItem: (k) => page.store.get(k) ?? null, setItem: (k, v) => page.store.set(k, v), removeItem: (k) => page.store.delete(k),
+        key: (i) => [...page.store.keys()][i], get length() { return page.store.size; },
+    };
+    const events = element();
+    page.fire = events.fire;
     const page_ = {
-        document: { getElementById: page.el, querySelectorAll: () => [], querySelector: () => null, createElement: element, addEventListener: (type, run) => { if (type === 'DOMContentLoaded') start = run; },
+        document: { getElementById: (id) => old && id === 'pad-status' ? null : page.el(id), querySelectorAll: () => [], querySelector: () => null, createElement: element, addEventListener: (type, run) => { if (type === 'DOMContentLoaded') start = run; },
             activeElement: null, body: element(), head: element(), documentElement: element(), visibilityState: 'visible' },
-        window: globalThis, location: new URL('http://scratch.example/'), history: { pushState() {} }, matchMedia: () => ({ matches: true }), getComputedStyle: () => ({}),
-        addEventListener() {}, localStorage: store, sessionStorage: store, fetch, WebSocket: class { static OPEN = 1; readyState = 0; sent = []; constructor() { page.ws = this; } send(m) { this.sent.push(JSON.parse(m)); } }, navigator: { userAgent: '' },
+        window: globalThis, location: new URL('http://scratch.example/' + url), history: { pushState() {} }, matchMedia: () => ({ matches: true }), getComputedStyle: () => ({}),
+        addEventListener: events.addEventListener, localStorage: store, sessionStorage: store, fetch, WebSocket: class { static OPEN = 1; readyState = 0; sent = []; constructor() { page.ws = this; } send(m) { this.sent.push(JSON.parse(m)); } }, navigator: { userAgent: '', onLine: true, locks: { request: (name, options, run) => run({ name }) } },
         Option: class { constructor(text, value) { this.text = this.textContent = text; this.value = value; } },
     };
     for (const [name, value] of Object.entries(page_)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
     await import(`${pathToFileURL(path.join(ROOT, 'public/app.js')).href}?page=${++pages}`);
     await start();
     page.editor = page.el('editor');
-    if (!hold) await until(() => page.editor.value === 'first');
+    if (!hold && !page.offline) await until(() => page.editor.value === 'first');
     page.type = (text) => { page.editor.value = text; return page.editor.fire('input', { inputType: 'insertText', data: text.at(-1) }); };
     page.pick = (id) => { select.value = id; return select.fire('change'); };
     page.text = (id) => pads.find((p) => p.id === id).text;
@@ -230,4 +237,45 @@ test('a very long name is not put in the address', async () => {
         await wait(5);
     }
     assert.deepStrictEqual(shown.slice(-2), ['Dinner', 'b']);
+});
+
+test('an older cached page without the status line can still open a pad', async () => {
+    const p = await open(null, { old: true });
+    assert.strictEqual(p.editor.value, 'first');
+});
+
+test('the offline picker names the draft and reconnect keeps it open over server history', async () => {
+    const p = await open(null, { drafts: [{ id: 'b', name: 'Recipes', text: 'pie' }] });
+    await until(() => p.editor.value === 'pie');
+    const picker = p.el('notepad-selector'), actions = ['rename-notepad', 'delete-notepad', 'copy-link', 'new-notepad'].map(p.el);
+    const offline = [picker.value, picker.options[picker.selectedIndex]?.text, actions.every((b) => b.disabled), p.editor.readOnly];
+    await wait(30);
+    p.offline = false;
+    await p.fire('online');
+    await until(() => !p.editor.readOnly);
+    assert.deepStrictEqual(offline, ['b', 'Recipes', true, true]);
+    assert.deepStrictEqual([picker.value, p.editor.value], ['b', 'pie']);
+    assert.ok(actions.every((b) => !b.disabled));
+});
+
+test('reconnecting from a named draft retries the other pads right away', async () => {
+    const drafts = [{ id: 'b', name: 'Recipes', text: 'pie' }, { id: 'default', name: 'Default', text: 'other' }];
+    const p = await open(null, { drafts, url: '?id=Recipes' });
+    await until(() => p.editor.value === 'pie');
+    await wait(30);
+    p.offline = false;
+    await p.fire('online');
+    await until(() => !p.editor.readOnly);
+    await wait(60);
+    assert.deepStrictEqual(p.pads.map((pad) => pad.text), ['other', 'pie']);
+});
+
+test('a rename updates the stored draft without another keystroke', async () => {
+    const p = await open();
+    await p.type('new words');
+    await p.el('rename-notepad').fire('click');
+    p.el('rename-input').value = 'Dinner';
+    await p.el('rename-confirm').fire('click');
+    const key = [...p.store.keys()].find((k) => k.startsWith('dumbpad_unsaved:'));
+    assert.strictEqual(JSON.parse(p.store.get(key)).name, 'Dinner');
 });

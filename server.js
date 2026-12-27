@@ -260,9 +260,12 @@ const operationsHistory = new Map();
 const passedOn = new Map();
 
 // Tell every open page something
-const tellPages = (message) => clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
-});
+function tellPages(message) {
+    const text = JSON.stringify(message);
+    for (const client of wss.clients) {
+        if (client.readyState === WebSocket.OPEN) client.send(text);
+    }
+}
 
 // WebSocket connection handling
 wss.on('connection', (ws) => {
@@ -1138,6 +1141,8 @@ app.post('/api/notes/:id', async (req, res) => {
                     return [409, { error: 'This notepad was changed elsewhere', content: current, version: currentVersion }];
                 }
                 await writeWhole(notePath, content);
+                // Other devices see the commit even when the writer loses its socket or HTTP response.
+                tellPages({ type: 'update', notepadId: id });
             }
             if (base === undefined) sawVersion(req, id, version);
             return [200, { success: true, version }, copied];

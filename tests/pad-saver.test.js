@@ -267,12 +267,17 @@ test('whatever two people do to a pad, no word they added is lost and a shared o
                 else lines.splice(lines.indexOf(line), 1);
             }
         };
-        const text = (lines) => lines.map((l) => l.join(' ')).join('\n'), base = text(pad);
+        const space = () => [' ', '  ', '\t'][rand(3)];
+        const text = (lines) => lines.map((l) => l[0] === 'both' ? 'both' : l.join(space())).join('\n'), base = text(pad);
         const [mine, theirs] = [structuredClone(pad), structuredClone(pad)];
         change(mine, 'm', rand(4)); change(theirs, 't', rand(4));
         // The same new line on both sides, at the end of the pad
         if (rand(2)) for (const side of [mine, theirs]) side.push(['both']);
         const [m, t] = [text(mine), text(theirs)], one = merge(base, m, t), other = merge(base, t, m);
+        if (base.trim()) {
+            const gap = space(), changed = base.replace(/\S+/, 'new');
+            assert.strictEqual(merge(base, gap + base, changed), gap + changed);
+        }
         assert.strictEqual(merge(base, m, m), m);
         assert.strictEqual(merge(base, m, base), m);
         assert.strictEqual(merge(base, base, m), m);
@@ -285,4 +290,233 @@ test('whatever two people do to a pad, no word they added is lost and a shared o
         }
     }
     assert.ok(joined > rounds * 0.7, `only ${joined} of ${rounds} joined`);
+});
+
+test('the very first keystroke is in local storage before the save timer runs', async () => {
+    const s = server({ a: 'list' }), p = await page(s);
+    p.open('a');
+    p.saver.typed('a', 'A', 'list 🥕', 5000);
+    clearTimeout(p.saver.drafts.get('a').timer);
+
+    const recovered = await page(s, { store: p.store, name: 'reloaded' });
+    recovered.saver.restore();
+    assert.strictEqual(recovered.open('a'), 'list 🥕');
+    await until(() => !recovered.saver.any());
+    assert.strictEqual(s.pads.a, 'list 🥕');
+});
+
+test('a success response with no version leaves the latest words recoverable', async () => {
+    const s = server({ a: 'list' });
+    s.ask = async () => ({ status: 200, data: { success: true } });
+    const p = await page(s);
+    p.open('a');
+    p.saver.typed('a', 'A', 'list with eggs');
+    p.saver.flush();
+    await until(() => p.saver.state('a') !== 'saving');
+    assert.strictEqual(p.saver.state('a'), 'error');
+    assert.strictEqual(p.store.size, 1);
+    clearTimeout(p.saver.drafts.get('a').timer);
+});
+
+test('a reload remembers a save that may have landed before newer typing', async () => {
+    const s = server({ a: 'one' }), p = await page(s);
+    p.open('a');
+    s.loseAnswer = true;
+    p.saver.typed('a', 'A', 'one two');
+    p.saver.flush();
+    await until(() => p.said('failed').length);
+    p.saver.typed('a', 'A', 'one three', 5000);
+    clearTimeout(p.saver.drafts.get('a').timer);
+
+    const recovered = await page(s, { store: p.store, name: 'reloaded' });
+    recovered.saver.restore();
+    recovered.saver.retry();
+    await until(() => !recovered.saver.any());
+    assert.deepStrictEqual(s.pads, { a: 'one three' });
+});
+
+function waiting() {
+    return new Map(['important words', 'other words'].map((text, i) => [
+        `dumbpad_unsaved:old${i}:a`, JSON.stringify({ id: 'a', name: 'Notes', text, base: { text: 'base', version: 'base' } }),
+    ]));
+}
+
+test('a waiting draft never replaces the words in a newly made copy', async () => {
+    const s = server({ a: 'conflict' }), p = await page(s, { store: waiting() });
+    let id = 'a', editor;
+    p.saver.on.text = (pad, text) => { if (id === pad) editor = text; };
+    p.saver.on.moved = (from, pad) => { if (id === from) id = pad.id; };
+    await p.saver.restore();
+    editor = p.open('a');
+    await until(() => !p.saver.any());
+    p.saver.typed(id, 'Copy', editor + '!');
+    p.saver.flush();
+    await until(() => !p.saver.any());
+    assert.strictEqual(s.pads[id], 'important words!');
+    assert.ok(Object.values(s.pads).includes('other words'));
+});
+
+test('deleting a pad here also discards its waiting drafts without asking to restore it', async () => {
+    const s = server({}), p = await page(s, { store: waiting() });
+    await p.saver.restore();
+    p.saver.forget('a');
+    await until(() => !p.saver.any());
+    assert.deepStrictEqual(s.posts, []);
+    assert.strictEqual(p.store.size, 0);
+});
+
+test('a late reply to a recovery prompt cannot undo a local delete', async () => {
+    let answer;
+    const s = server({}), p = await page(s, { store: waiting(), keep: () => new Promise((resolve) => { answer = resolve; }) });
+    await p.saver.restore();
+    p.saver.retry();
+    const pending = p.saver.settled('a');
+    await until(() => answer);
+    p.saver.forget('a');
+    answer(true);
+    await pending;
+    assert.deepStrictEqual(s.pads, {});
+    assert.strictEqual(p.saver.any(), false);
+});
+
+test('a live page keeps its unfinished word to itself, a closed one leaves its draft', async () => {
+    const held = new Set(), locks = {
+        request(name, options, run) {
+            if (held.has(name)) return Promise.resolve(run(null));
+            held.add(name);
+            return run({ name });
+        },
+    };
+    const s = server({ a: 'hello' }), store = new Map();
+    const p = await page(s, { store }), q = await page(s, { store, name: 'p2' });
+    await p.saver.restore({ locks });
+    p.open('a');
+    p.saver.typed('a', 'A', 'hello wor');
+    clearTimeout(p.saver.drafts.get('a').timer);
+    await q.saver.restore({ locks });
+    q.saver.retry();
+    await until(() => !q.saver.any());
+    p.saver.typed('a', 'A', 'hello world');
+    p.saver.flush();
+    await until(() => !p.saver.any());
+    assert.strictEqual(s.pads.a, 'hello world');
+    assert.strictEqual(s.posts.length, 1);
+
+    p.saver.typed('a', 'A', 'hello world!');
+    clearTimeout(p.saver.drafts.get('a').timer);
+    held.clear();
+    const later = await page(s, { store, name: 'p3' });
+    await later.saver.restore({ locks });
+    assert.strictEqual(later.open('a'), 'hello world!');
+    await until(() => !later.saver.any());
+});
+
+test('without Web Locks a tab asks its neighbors before taking their drafts', async (t) => {
+    class Channel extends BroadcastChannel {
+        constructor(name) {
+            super(name);
+            t.after(() => this.close());
+        }
+    }
+    const s = server({ a: 'hello' }), store = new Map();
+    const p = await page(s, { store }), q = await page(s, { store, name: 'p2' });
+    await p.saver.restore({ Channel });
+    p.open('a');
+    p.saver.typed('a', 'A', 'hello wor');
+    clearTimeout(p.saver.drafts.get('a').timer);
+    await q.saver.restore({ Channel });
+    assert.strictEqual(q.saver.any(), false);
+});
+
+test('a lost answer stays recognizable through several offline attempts and a reload', async () => {
+    const s = server({ a: 'list' }), p = await page(s);
+    p.open('a');
+    s.loseAnswer = true;
+    for (const text of ['list\nmilk', 'list\nmilk\neggs', 'list\nmilk\neggs\nbread']) {
+        p.saver.typed('a', 'A', text);
+        p.saver.retry();
+        await p.saver.settled('a');
+        s.down = true;
+    }
+    const latest = 'list\noat milk\neggs\nbread';
+    p.saver.typed('a', 'A', latest);
+    clearTimeout(p.saver.drafts.get('a').timer);
+    const later = await page(s, { store: p.store, name: 'p2' });
+    s.down = false;
+    await later.saver.restore();
+    later.saver.retry();
+    await until(() => !later.saver.any());
+    assert.deepStrictEqual(s.pads, { a: latest });
+});
+
+test('a draft over half the quota can still be edited and recovered again', async () => {
+    const big = 'a'.repeat(550), store = new Map([['dumbpad_unsaved:old:a', JSON.stringify({ id: 'a', name: 'A', text: big })]]);
+    const p = await page(server({}), { store });
+    p.saver.storage.setItem = (key, value) => {
+        const next = new Map(store).set(key, value);
+        if ([...next.values()].join('').length > 1000) throw new Error('full');
+        store.set(key, value);
+    };
+    await p.saver.restore();
+    p.saver.typed('a', 'A', big + ' new');
+    clearTimeout(p.saver.drafts.get('a').timer);
+    assert.deepStrictEqual([...store.values()].map((v) => JSON.parse(v).text), [big + ' new']);
+    assert.strictEqual(p.said('full').length, 0);
+});
+
+test('storing a small draft does not reset the space warning for a large one', async () => {
+    const p = await page(server({ a: 'a', b: 'b' }));
+    p.saver.storage.setItem = (k, v) => { if (k.endsWith(':a')) throw new Error('full'); p.store.set(k, v); };
+    for (const id of ['a', 'b', 'a']) {
+        p.open(id);
+        p.saver.typed(id, id, 'edit');
+        clearTimeout(p.saver.drafts.get(id).timer);
+    }
+    assert.strictEqual(p.said('full').length, 1);
+});
+
+test('large edits share a storage write and leaving flushes even during a send', async () => {
+    const big = 'a'.repeat(1024 * 1024), p = await page(server({ a: big }));
+    let writes = 0;
+    p.saver.storage.setItem = (k, v) => { writes++; p.store.set(k, v); };
+    p.saver.open('a', { content: big, version: 'v0' });
+    p.saver.typed('a', 'A', big + '1');
+    p.saver.flush();
+    for (let i = 2; i <= 10; i++) p.saver.typed('a', 'A', big + i);
+    p.saver.flush();
+    const raw = [...p.store.values()][0];
+    assert.ok(writes <= 3, `${writes} writes`);
+    assert.ok(raw.length < big.length * 2 + 500);
+    assert.ok(JSON.parse(raw).text.endsWith('10'));
+    await until(() => !p.saver.any());
+});
+
+test('a draft follows its new name even with different capitalization', async () => {
+    const p = await page(server({ a: 'one' }));
+    p.open('a');
+    p.saver.typed('a', 'Recipes', 'two');
+    p.saver.typed('a', 'Dinner', 'three');
+    clearTimeout(p.saver.drafts.get('a').timer);
+    assert.strictEqual(p.saver.recovered('dinner', false)?.text, 'three');
+    assert.strictEqual(p.saver.recovered('Recipes', false), undefined);
+});
+
+test('spacing follows a word through edits on either side', async () => {
+    const { merge } = await import('../public/managers/merge.js');
+    for (const [base, mine, theirs, expected] of [
+        ['hello world', '\thello world', 'hello earth', '\thello earth'],
+        ['a b c', 'a  b c', 'a b C', 'a  b C'],
+        ['a b', 'a b  ', 'a B', 'a B  '],
+        ['a b c', 'A  b c', 'a B c', 'A  B c'],
+        ['x', '  a', 'a c', '  a c'],
+        ['  x', 'a', '  a c', 'a c'],
+        ['a b', 'a\nb', 'a B', 'a\nB'],
+        ['a\nb', 'a\n\nb', 'a\nB', 'a\n\nB'],
+    ]) {
+        assert.strictEqual(merge(base, mine, theirs), expected);
+        assert.strictEqual(merge(base, theirs, mine), expected);
+    }
+    assert.ok(['a  b', 'a   b'].includes(merge('a b', 'a  b', 'a   b')));
+    assert.ok(['A  b X', 'A   b X'].includes(merge('a b c', 'a  b X', 'A   b c')));
+    assert.ok(['a b  ', 'a b   '].includes(merge('a b', 'a b  ', 'a b   ')));
 });

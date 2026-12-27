@@ -170,6 +170,13 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.mode === 'navigate' && url.origin === self.location.origin && url.pathname === '/') {
+    // A pad link has a query string. Keep it in the address bar and load just the app shell when offline.
+    event.respondWith(fetch(request).catch(async () => (await caches.match('/index.html', { ignoreVary: true })) || Response.error()));
+    return;
+  }
   event.respondWith(
     // ignoreVary: a file kept from an answer that varied by origin is still that file, for a script's import too
     caches.match(event.request, { ignoreVary: true }).then((cachedResponse) => {
