@@ -142,7 +142,12 @@ const words = {
     },
 };
 function mergeWords(base, mine, theirs) {
+    // The word diff ignores spacing. Keep a copy when it cannot account for one side's entire edit.
+    const compact = (text) => text.trim().replace(/\s+/g, ' ');
+    const compactBase = compact(base);
+    if (mine !== theirs && ((mine !== base && compact(mine) === compactBase) || (theirs !== base && compact(theirs) === compactBase))) return null;
     const [b, m, t] = [base, mine, theirs].map((text) => ({ words: text.match(/[^\S\n]*(?:\n|\S+)/g) || [], tail: text.match(/[^\S\n]*$/)[0] }));
+    if (m.tail !== t.tail && m.tail !== b.tail && t.tail !== b.tail) return null;
     const joined = weave(words, b.words, m.words, t.words);
     if (!joined) return null;
     // Where the two sides meet, words still need a space between them.

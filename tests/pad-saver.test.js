@@ -301,16 +301,15 @@ test('the very first keystroke is in local storage before the save timer runs', 
 });
 
 test('a success response with no version leaves the latest words recoverable', async () => {
-    const s = server({ a: 'list' }), realAsk = s.ask;
+    const s = server({ a: 'list' });
     s.ask = async () => ({ status: 200, data: { success: true } });
     const p = await page(s);
     p.open('a');
     p.saver.typed('a', 'A', 'list with eggs');
-    await p.saver.flush();
+    p.saver.flush();
     await until(() => p.saver.state('a') !== 'saving');
     assert.strictEqual(p.saver.state('a'), 'error');
     assert.strictEqual(p.store.size, 1);
-    s.ask = realAsk;
     clearTimeout(p.saver.drafts.get('a').timer);
 });
 
@@ -329,4 +328,11 @@ test('a reload remembers a save that may have landed before newer typing', async
     recovered.saver.retry();
     await until(() => !recovered.saver.any());
     assert.deepStrictEqual(s.pads, { a: 'one three' });
+});
+
+test('overlapping whitespace edits keep both exact versions instead of dropping spaces', async () => {
+    const { merge } = await import('../public/managers/merge.js');
+    assert.strictEqual(merge('a b', 'a  b', 'a   b'), null);
+    assert.strictEqual(merge('a b', 'a b  ', 'a b   '), null);
+    assert.strictEqual(merge('a b', 'a  b', 'a B'), null);
 });
