@@ -20,7 +20,8 @@ module.exports = (engine) => test(engine, { timeout: 120000 }, async (t) => {
         t.after(() => assert.deepStrictEqual(wrong, []));
         await before(p, server);
         await p.goto('/?id=Recipes');
-        if (!more.unready) await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text');
+        // The first page of a cold WebKit took more than 4 s there with the other test files running beside it.
+        if (!more.unready) await p.waitForFunction(() => document.getElementById('editor').value === 'Recipes text', null, { timeout: 20000 });
         // Drawn once, before anything is clicked: a click waits for two frames, and WebKit without a graphics card (GitHub's machines)
         // was seen to need 3.8 s for the first two of this page while its script had nothing to do.
         await p.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
