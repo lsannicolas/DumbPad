@@ -286,3 +286,47 @@ test('whatever two people do to a pad, no word they added is lost and a shared o
     }
     assert.ok(joined > rounds * 0.7, `only ${joined} of ${rounds} joined`);
 });
+
+test('the very first keystroke is in local storage before the save timer runs', async () => {
+    const s = server({ a: 'list' }), p = await page(s);
+    p.open('a');
+    p.saver.typed('a', 'A', 'list 🥕', 5000);
+    clearTimeout(p.saver.drafts.get('a').timer);
+
+    const recovered = await page(s, { store: p.store, name: 'reloaded' });
+    recovered.saver.restore();
+    assert.strictEqual(recovered.open('a'), 'list 🥕');
+    await until(() => !recovered.saver.any());
+    assert.strictEqual(s.pads.a, 'list 🥕');
+});
+
+test('a success response with no version leaves the latest words recoverable', async () => {
+    const s = server({ a: 'list' }), realAsk = s.ask;
+    s.ask = async () => ({ status: 200, data: { success: true } });
+    const p = await page(s);
+    p.open('a');
+    p.saver.typed('a', 'A', 'list with eggs');
+    await p.saver.flush();
+    await until(() => p.saver.state('a') !== 'saving');
+    assert.strictEqual(p.saver.state('a'), 'error');
+    assert.strictEqual(p.store.size, 1);
+    s.ask = realAsk;
+    clearTimeout(p.saver.drafts.get('a').timer);
+});
+
+test('a reload remembers a save that may have landed before newer typing', async () => {
+    const s = server({ a: 'one' }), p = await page(s);
+    p.open('a');
+    s.loseAnswer = true;
+    p.saver.typed('a', 'A', 'one two');
+    p.saver.flush();
+    await until(() => p.said('failed').length);
+    p.saver.typed('a', 'A', 'one three', 5000);
+    clearTimeout(p.saver.drafts.get('a').timer);
+
+    const recovered = await page(s, { store: p.store, name: 'reloaded' });
+    recovered.saver.restore();
+    recovered.saver.retry();
+    await until(() => !recovered.saver.any());
+    assert.deepStrictEqual(s.pads, { a: 'one three' });
+});

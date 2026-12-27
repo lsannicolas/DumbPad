@@ -40,6 +40,10 @@ export class PadSaver {
     any() { return this.drafts.size > 0; }
     keeping(id) { return Boolean(this.drafts.get(id)?.keep); }
     failing() { return [...this.drafts.values()].filter((d) => d.failed); }
+    recovered(wanted) {
+        if (!wanted && this.drafts.size === 1) return this.drafts.values().next().value;
+        return [...this.drafts.values()].find((d) => d.id === wanted || d.name === wanted);
+    }
     state(id) {
         const d = this.drafts.get(id);
         return !d ? 'saved' : d.sending ? 'saving' : d.failed ? 'error' : 'pending';
@@ -61,6 +65,7 @@ export class PadSaver {
             this.drafts.set(id, d = { id, name, base, sent: [] });
         }
         d.text = text;
+        this.store(d);
         this.soon(d, pause);
         this.on.state();
     }
@@ -110,7 +115,7 @@ export class PadSaver {
 
     // Drafts left by an earlier page, or by one still open: sending the same words twice does no harm.
     restore() {
-        const keys = Array.from({ length: this.storage?.length || 0 }, (_, i) => this.storage.key(i)).filter((k) => k.startsWith(KEY));
+        const keys = Array.from({ length: this.storage?.length || 0 }, (_, i) => this.storage.key(i)).filter((k) => k?.startsWith(KEY));
         for (const key of keys) {
             const id = this.read(key)?.d.id;
             if (id && this.drafts.has(id)) this.waiting.push({ id, key }); else if (id) this.adopt(key);
@@ -127,7 +132,7 @@ export class PadSaver {
     adopt(key) {
         const found = this.read(key);
         if (!found) return null;
-        const draft = { ...found.d, base: found.d.base || {}, sent: [], from: { key, raw: found.raw } };
+        const draft = { ...found.d, base: found.d.base || {}, sent: found.d.sent || [], from: { key, raw: found.raw } };
         this.drafts.set(draft.id, draft);
         this.store(draft);
         return draft;
@@ -141,9 +146,10 @@ export class PadSaver {
     key(id) { return `${KEY}${this.page}:${id}`; }
     store(d) {
         const { id, name, text, base: { text: was, version }, keep } = d;
-        // A very long pad may only fit without the text it grew from.
-        for (const base of [{ text: was, version }, { version }]) {
-            try { this.storage.setItem(this.key(id), JSON.stringify({ id, name, text, base, keep })); } catch { continue; }
+        // Keep recent unconfirmed requests over reloads. If space is tight, prioritize the newest words.
+        const sent = d.sent.filter((attempt) => attempt !== text).slice(-2);
+        for (const history of [{ base: { text: was, version }, sent }, { base: { text: was, version } }, { base: { version } }]) {
+            try { this.storage.setItem(this.key(id), JSON.stringify({ id, name, text, keep, ...history })); } catch { continue; }
             this.release(d);
             this.full = false;
             return;
@@ -174,10 +180,11 @@ export class PadSaver {
     // One save at a time for each pad, so an older text never lands on a newer one.
     send(d) {
         clearTimeout(d.timer);
-        this.store(d);
         if (d.sending) return d.sending;
         const { text, keep } = d;
         if (keep && d.tooLong) keep.content = text;   // refused, so there is no pad with the longer text
+        if (!keep && d.sent.at(-1) !== text) d.sent = [...d.sent, text].slice(-20);
+        this.store(d);
         const asked = keep
             ? this.ask('POST', '/api/notepads', { id: keep.id, name: keep.name, content: keep.content })
             : this.ask('POST', `/api/notes/${encodeURIComponent(d.id)}`, { content: text, base: d.base.version ?? null });
@@ -192,8 +199,9 @@ export class PadSaver {
 
     async answered(d, text, keep, { status, data }) {
         if (d.keep !== keep) return this.soon(d, 0);   // it is to go to a new pad since: what became of this save no longer matters
-        const readable = typeof data?.content === 'string' && data.version;   // an answer can be cut short on the way
-        if (keep ? status === 200 && data?.id && readable : status === 200 && data?.success) {
+        const versioned = typeof data?.version === 'string' && data.version.length > 0;
+        const readable = typeof data?.content === 'string' && versioned;   // an answer can be cut short on the way
+        if (status === 200 && (keep ? data?.id && readable : data?.success === true && versioned)) {
             Object.assign(d, { failed: false, tooLong: false, wait: 0, sent: [] });
             const from = d.id;
             if (keep) {
@@ -209,7 +217,7 @@ export class PadSaver {
             d.base = onServer(text, data.version);
             if (this.base?.id === from) this.base = { id: from, ...d.base };
             if (d.text !== text) { this.store(d); return this.soon(d, PAUSE); }
-            this.on.saved(from);
+            this.on.saved?.(from);
             return this.drop(d);
         }
         if (status === 409 && readable) return this.join(d, onServer(data.content, data.version));
@@ -222,9 +230,10 @@ export class PadSaver {
         d.failed = true;
         d.tooLong = status === 413;
         if (!d.tooLong) {
-            if (d.sent.at(-1) !== text) d.sent = [...d.sent, text].slice(-20);   // it may have landed with its answer lost
             d.wait = Math.min((d.wait || 1000) * 2, LONGEST_WAIT);
             this.soon(d, d.wait);
+        } else if (d.text !== text) {
+            this.soon(d, PAUSE);
         }
         if (first) this.on.failed(d, d.tooLong);
     }
