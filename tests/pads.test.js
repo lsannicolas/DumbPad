@@ -249,7 +249,8 @@ test('a stop at any point of a rename leaves one pad with its text', async (t) =
 });
 
 test('a note about a rename never joins a file that was put in the folder by hand', async (t) => {
-    const { data } = await start(t);
+    const { data, stop } = await start(t);
+    await stop(); // Or it takes the note away while the folder is copied
     fs.writeFileSync(path.join(data, 'By hand.txt'), 'hand');
     for (const note of [{ id: '1790000000001', from: 'Recipes.txt', name: 'By hand' }, { id: 'gone', from: 'x.txt', name: 'By hand' }, 'damaged']) {
         fs.writeFileSync(path.join(data, '.renaming.json'), JSON.stringify(note).slice(0, note === 'damaged' ? 4 : undefined));
