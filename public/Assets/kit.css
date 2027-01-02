@@ -1,7 +1,7 @@
 /* Scratch on the home ui-kit (lsannicolas/ui-kit, base.css, copied at the tag in kit.lock; Scratch's colours are the kit's
    data-app="scratch" identity, never restated here). Loaded after styles.css
    and preview-styles.css: it points DumbPad's own variables at the kit's tokens, then reshapes the pieces the
-   kit has rules for (glass bar, solid pane, controls, sheets). DumbPad's theme button sets data-theme and
+   kit has rules for (toolbar, controls, sheets). DumbPad's theme button sets data-theme and
    data-ui-scheme together on <html>; the kit's data-ui-scheme picks the palette. */
 
 /* DumbPad's names, now the kit's tokens: everything styles.css and preview-styles.css draw follows. */
@@ -15,7 +15,6 @@
   --input-element-transition: background-color var(--dur-1) var(--ease-out);
 }
 
-/* The ground and its glow: <html> holds the colour, <body> stays clear so .ui-aura shows. */
 html { background: var(--bg); }
 body { background: none; color: var(--fg); font: 400 var(--fs-body)/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 
@@ -28,17 +27,21 @@ body { background: none; color: var(--fg); font: 400 var(--fs-body)/1.5 var(--sa
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
-/* The bar: one clear-glass capsule set in from the edge, title at the left, the note's tools in the middle,
-   the app's own buttons at the right. Clear glass, because it holds only controls and names. */
 header {
   position: relative; flex: none; z-index: 10; justify-content: space-between; gap: var(--sp-3);
   margin: 0; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-radius: var(--r-lg);
   background: var(--glass); box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
 }
+@media (min-width: 1100px) {
+  header {
+    background: var(--bg); border-radius: 0; border-bottom: 1px solid var(--line); box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  #header-title { font: 600 28px/1.2 var(--disp); }
+}
 .header-top { display: contents; }
 #header-title { order: 0; margin-right: var(--sp-2); }
-#header-title h1 { font: 650 18px/1 var(--disp) !important; letter-spacing: -.01em; color: var(--fg); }
 .header-right { position: static; order: 2; margin-left: auto; padding: 0; gap: var(--sp-1); font-size: inherit; }
 .notepad-controls { position: static; order: 1; gap: var(--sp-2); }
 .select-wrapper, .notepad-controls-wrapper { gap: var(--sp-1); }
@@ -74,13 +77,11 @@ header {
   #notepad-selector { border-block: var(--ctl-band) solid transparent; border-radius: var(--round); background-clip: padding-box; }
 }
 
-/* The page: solid, never glass (content layer). Corners step 26 → 18 inside. */
 .editor-preview-wrapper { flex: 1; min-width: 0; min-height: 0; height: 100%; gap: var(--sp-2); }
-.editor-container, .preview-container {
-  height: 100%; border-radius: var(--r-xl); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-2);
-}
+.editor-container, .preview-container { height: 100%; background: transparent; }
+.editor-container, .preview-container,
 .editor-preview-wrapper.split-view .editor-container,
-.editor-preview-wrapper.split-view .preview-container { border-radius: var(--r-xl); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-2); }
+.editor-preview-wrapper.split-view .preview-container { border-radius: 0; box-shadow: none; }
 #editor, #preview-pane { padding: var(--sp-6) var(--sp-7); color: var(--fg); background: none; }
 #editor { font: 400 15px/1.7 var(--mono); caret-color: var(--accent); }
 #editor::placeholder { color: var(--faint); }
@@ -227,7 +228,6 @@ header {
   header::after { content: ""; order: 2; flex: 1 1 100%; height: 1px; margin: 0 var(--sp-1); background: var(--sep); }
   #new-notepad { order: 3; }
   .notepad-controls-wrapper { order: 3; flex: 1 1 0; justify-content: space-between; gap: 0; margin: 0; padding: 0; border: 0; }
-  .editor-container, .preview-container { border-radius: var(--r-lg); max-height: none; }
   #editor, #preview-pane { padding: var(--sp-4); }
   #editor { padding: var(--sp-4); font-size: 16px; }
 }
