@@ -165,7 +165,6 @@ code {
   color: var(--text-color);
   opacity: 0.7;
   text-transform: lowercase;
-  letter-spacing: 0.5px;
   z-index: 9;
   pointer-events: none; /* Don't interfere with text selection */
   user-select: none;
